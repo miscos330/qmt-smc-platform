@@ -1,0 +1,50 @@
+# Build outputs
+bin/
+obj/
+publish/
+out/
+dist/
+*.user
+*.suo
+*.cache
+.vs/
+.idea/
+.vscode/
+
+# Local secrets & runtime configs (NEVER commit real credentials)
+server/appsettings.json
+server/appsettings.*.json
+!server/appsettings.example.json
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.pem
+*.key
+
+# Backups, logs, local data
+bak/
+logs/
+*.log
+*.bak
+*.sql.gz
+*.dump
+deepseek_work/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+
+# Frontend dependencies
+node_modules/
+.vite/
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store

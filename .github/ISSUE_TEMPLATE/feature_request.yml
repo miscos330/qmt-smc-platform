@@ -1,0 +1,38 @@
+name: Feature Request / 功能建议
+description: Propose a new feature, chart overlay, compliance guardrail, or integration.
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Target Area / 目标方向
+      options:
+        - "SMC / ICT Strategy Engine"
+        - "Interactive KLineChart & Overlays"
+        - "CSRC Compliance & Risk Control"
+        - "Alerting / Webhook Channels"
+        - "Order Reconciliation & Analytics"
+        - "AI / Read-Only MCP Integration"
+        - "Offline Backtest / Research Parity"
+        - "Other"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or trading workflow gap / 背景与痛点
+      description: Describe the real A-share / QMT workflow need this solves.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed design / 期望方案
+      description: Outline UI, API, or client engine changes and any safety constraints.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered / 备选方案或参考项目

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Architecture & Security Model
+    url: https://github.com/miscos330/qmt-smc-platform/blob/main/docs/ARCHITECTURE.md
+    about: Read system data flows, HMAC + Nonce auth, and SignalR isolation design.
+  - name: Contributing Guide
+    url: https://github.com/miscos330/qmt-smc-platform/blob/main/CONTRIBUTING.md
+    about: Local build/test commands and repository engineering invariants.

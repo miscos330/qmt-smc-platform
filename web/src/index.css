@@ -1,0 +1,276 @@
+@import "tailwindcss";
+
+/* ============================================================
+   QMT-SMC Platform — Terminal Precision Design System
+   Spec: /DESIGN.md  |  A-Share Hard Convention: RED=UP, GREEN=DOWN
+   ============================================================ */
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg:            oklch(0.142 0.015 248);
+  --bg-elevated:   oklch(0.168 0.017 247);
+  --surface:       oklch(0.200 0.019 245);
+  --surface-2:     oklch(0.238 0.020 244);
+  --surface-3:     oklch(0.282 0.022 243);
+  --border:        oklch(0.300 0.018 244);
+  --border-strong: oklch(0.410 0.022 242);
+
+  --ink:           oklch(0.955 0.006 245);
+  --ink-muted:     oklch(0.735 0.014 244);
+  --ink-faint:     oklch(0.560 0.016 244);
+
+  --accent:        oklch(0.805 0.122 84);
+  --accent-dim:    oklch(0.715 0.112 84);
+  --accent-bg:     oklch(0.805 0.122 84 / 0.12);
+  --accent-ink:    oklch(0.18 0.02 250);
+
+  /* A-Share hard convention: UP/BUY/BULL = RED, DOWN/SELL/BEAR = GREEN */
+  --up:            oklch(0.675 0.205 24);
+  --up-hex:        #f05252;
+  --up-bg:         oklch(0.675 0.205 24 / 0.14);
+  --up-border:     oklch(0.675 0.205 24 / 0.36);
+
+  --down:          oklch(0.720 0.158 156);
+  --down-hex:      #22c58b;
+  --down-bg:       oklch(0.720 0.158 156 / 0.14);
+  --down-border:   oklch(0.720 0.158 156 / 0.36);
+
+  --info:          oklch(0.720 0.142 238);
+  --info-hex:      #38bdf8;
+  --info-bg:       oklch(0.720 0.142 238 / 0.14);
+  --info-border:   oklch(0.720 0.142 238 / 0.35);
+
+  --warn:          oklch(0.795 0.148 72);
+  --warn-hex:      #f59e0b;
+  --warn-bg:       oklch(0.795 0.148 72 / 0.14);
+  --warn-border:   oklch(0.795 0.148 72 / 0.36);
+
+  --shadow-lg:     0 18px 48px rgb(0 0 0 / 0.52), 0 4px 12px rgb(0 0 0 / 0.32);
+  --shadow-sm:     0 1px 2px rgb(0 0 0 / 0.28);
+  --grid-line:     rgba(148, 163, 184, 0.09);
+  --chart-text:    #8fa1b7;
+  --chart-bg:      #131922;
+  --chart-tooltip: #18202c;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg:            oklch(0.962 0.005 245);
+  --bg-elevated:   oklch(0.990 0.003 245);
+  --surface:       oklch(1.000 0.000 0);
+  --surface-2:     oklch(0.958 0.006 245);
+  --surface-3:     oklch(0.922 0.009 244);
+  --border:        oklch(0.875 0.010 245);
+  --border-strong: oklch(0.765 0.014 244);
+
+  --ink:           oklch(0.185 0.018 248);
+  --ink-muted:     oklch(0.435 0.018 246);
+  --ink-faint:     oklch(0.565 0.015 245);
+
+  --accent:        oklch(0.575 0.135 76);
+  --accent-dim:    oklch(0.495 0.125 76);
+  --accent-bg:     oklch(0.720 0.135 80 / 0.14);
+  --accent-ink:    oklch(0.99 0.002 90);
+
+  --up:            oklch(0.535 0.205 24);
+  --up-hex:        #dc2626;
+  --up-bg:         oklch(0.580 0.205 24 / 0.10);
+  --up-border:     oklch(0.580 0.205 24 / 0.30);
+
+  --down:          oklch(0.490 0.155 156);
+  --down-hex:      #059669;
+  --down-bg:       oklch(0.520 0.155 156 / 0.10);
+  --down-border:   oklch(0.520 0.155 156 / 0.30);
+
+  --info:          oklch(0.510 0.155 240);
+  --info-hex:      #0284c7;
+  --info-bg:       oklch(0.540 0.155 240 / 0.10);
+  --info-border:   oklch(0.540 0.155 240 / 0.30);
+
+  --warn:          oklch(0.580 0.155 68);
+  --warn-hex:      #d97706;
+  --warn-bg:       oklch(0.680 0.155 72 / 0.12);
+  --warn-border:   oklch(0.620 0.155 70 / 0.32);
+
+  --shadow-lg:     0 18px 42px rgb(15 23 42 / 0.14), 0 4px 10px rgb(15 23 42 / 0.06);
+  --shadow-sm:     0 1px 2px rgb(15 23 42 / 0.06);
+  --grid-line:     rgba(15, 23, 42, 0.08);
+  --chart-text:    #526277;
+  --chart-bg:      #ffffff;
+  --chart-tooltip: #ffffff;
+}
+
+:root {
+  --font-ui:  "Inter", -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-num: "JetBrains Mono", "Cascadia Code", "SF Mono", ui-monospace, Consolas, monospace;
+  --cell-py: 0.48rem;
+  --cell-px: 0.65rem;
+  --table-fs: 0.8125rem;
+  --card-pad: 1rem;
+}
+
+[data-density="compact"] {
+  --cell-py: 0.26rem;
+  --cell-px: 0.5rem;
+  --table-fs: 0.75rem;
+  --card-pad: 0.75rem;
+}
+
+* {
+  box-sizing: border-box;
+  border-color: var(--border);
+}
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.font-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: "tnum" 1, "lnum" 1;
+}
+
+.text-up { color: var(--up); }
+.text-down { color: var(--down); }
+.text-accent { color: var(--accent); }
+.text-info { color: var(--info); }
+.text-warn { color: var(--warn); }
+.text-muted { color: var(--ink-muted); }
+.text-faint { color: var(--ink-faint); }
+
+.bg-canvas { background: var(--bg); }
+.bg-elevated { background: var(--bg-elevated); }
+.bg-surface { background: var(--surface); }
+.bg-surface-2 { background: var(--surface-2); }
+.bg-surface-3 { background: var(--surface-3); }
+
+/* Terminal hairline tables */
+.term-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--table-fs);
+}
+.term-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface-2);
+  color: var(--ink-muted);
+  font-weight: 600;
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: var(--cell-py) var(--cell-px);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  user-select: none;
+}
+.term-table tbody td {
+  padding: var(--cell-py) var(--cell-px);
+  border-bottom: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
+  vertical-align: middle;
+  font-variant-numeric: tabular-nums;
+}
+.term-table tbody tr {
+  transition: background-color 110ms ease;
+}
+.term-table tbody tr:hover {
+  background: color-mix(in oklch, var(--surface-2) 78%, transparent);
+}
+.term-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.term-table tr.totrow td {
+  font-weight: 700;
+  background: var(--surface-2);
+  border-top: 1px solid var(--border-strong);
+}
+
+/* Native inputs styled consistently */
+.term-input, .term-select, .term-textarea {
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 0.42rem 0.65rem;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.term-input::placeholder, .term-textarea::placeholder {
+  color: var(--ink-faint);
+}
+.term-input:focus, .term-select:focus, .term-textarea:focus {
+  outline: none;
+  border-color: var(--accent-dim);
+  box-shadow: 0 0 0 2.5px var(--accent-bg);
+}
+.term-input:disabled, .term-select:disabled, .term-textarea:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Live price flash animations */
+@keyframes flashUp {
+  0% { background-color: var(--up-bg); }
+  100% { background-color: transparent; }
+}
+@keyframes flashDown {
+  0% { background-color: var(--down-bg); }
+  100% { background-color: transparent; }
+}
+.flash-up { animation: flashUp 420ms ease-out; }
+.flash-down { animation: flashDown 420ms ease-out; }
+
+/* Subtle backdrop grid for login */
+.login-grid {
+  background-image:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(95% 80% at 50% 42%, #000 35%, transparent 82%);
+}
+
+/* Thin subtle scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* Command palette (cmdk) polish */
+[cmdk-root] {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+[cmdk-item][data-selected="true"] {
+  background: var(--accent-bg);
+  color: var(--ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}

@@ -1,0 +1,58 @@
+name: Bug Report / 缺陷反馈
+description: Report a reproducible bug in the server, React terminal, QMT Python client, MCP server, or backtest CLI.
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ⚠️ **Privacy reminder**: Redact all broker account IDs, passwords, API keys, webhook URLs, and private server IPs before submitting.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Component / 所属模块
+      options:
+        - "server/ (.NET 10 WPF + ASP.NET Core + SignalR)"
+        - "web/ (React 19 + KLineChart / ECharts UI)"
+        - "client/ (xbysmc_client.py QMT Strategy Client)"
+        - "mcp/ (Read-Only MCP Server)"
+        - "tools/ (Offline Backtest CLI)"
+        - "CI / Build / Packaging"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version / Commit SHA / 版本号
+      placeholder: "e.g. v2.0.0 / client 2026.12.06.224 / QMT broker version"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened? / 问题描述
+      description: Clear description of actual vs. expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce / 复现步骤
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted logs / 脱敏日志或报错堆栈
+      render: shell
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Verification / 提交前确认
+      options:
+        - label: I have redacted all credentials, real account IDs, and webhook tokens.
+          required: true

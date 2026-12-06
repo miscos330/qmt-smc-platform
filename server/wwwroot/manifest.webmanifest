@@ -1,0 +1,16 @@
+{
+  "name": "QMT-SMC 量化交易终端",
+  "short_name": "QMT-SMC",
+  "description": "A股 SMC/ICT 智能量化监控、合规风控与日内做T终端",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0d1219",
+  "theme_color": "#0d1219",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

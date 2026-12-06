@@ -1,0 +1,460 @@
+<Window x:Class="XbyFund.Wpf.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:conv="clr-namespace:XbyFund.Wpf.Converters"
+        Title="QMT-SMC 控制台" Height="820" Width="1320"
+        WindowStartupLocation="CenterScreen" Background="#F4F6F9">
+    <Window.Resources>
+        <conv:EqualsToVisibilityConverter x:Key="Eq2Vis"/>
+        <Style TargetType="TextBlock" x:Key="Lbl"><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="0,0,8,0"/></Style>
+        <Style TargetType="TextBox" x:Key="Fld"><Setter Property="Margin" Value="0,3,16,3"/><Setter Property="Width" Value="130"/><Setter Property="HorizontalAlignment" Value="Left"/></Style>
+    </Window.Resources>
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="#0B1F33" Padding="14,8">
+            <DockPanel>
+                <TextBlock Text="QMT-SMC" Foreground="White" FontWeight="Bold" FontSize="18" VerticalAlignment="Center"/>
+                <TextBlock Text="  控制台 · A股智能量化交易统一管理" Foreground="#C9A227" VerticalAlignment="Center"/>
+                <TextBlock Text="{Binding StatusText}" Foreground="#CFE0F2" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+            </DockPanel>
+        </Border>
+
+        <TabControl Margin="10">
+            <!-- ========== 在线客户 ========== -->
+            <TabItem Header="在线客户">
+                <DockPanel Margin="6">
+                    <!-- KPI -->
+                    <UniformGrid DockPanel.Dock="Top" Rows="1" Columns="4" Margin="0,0,0,10">
+                        <Border Background="White" CornerRadius="8" Padding="12" Margin="0,0,8,0" BorderBrush="#E6EBF1" BorderThickness="1">
+                            <StackPanel><TextBlock Text="全局总资金(所有客户)" Foreground="#6b7c93" FontSize="12"/><TextBlock Text="{Binding KpiTotalAsset}" FontSize="20" FontWeight="Bold"/></StackPanel></Border>
+                        <Border Background="White" CornerRadius="8" Padding="12" Margin="0,0,8,0" BorderBrush="#E6EBF1" BorderThickness="1">
+                            <StackPanel><TextBlock Text="在线 / 总客户端" Foreground="#6b7c93" FontSize="12"/><TextBlock Text="{Binding KpiClients}" FontSize="20" FontWeight="Bold"/></StackPanel></Border>
+                        <Border Background="White" CornerRadius="8" Padding="12" Margin="0,0,8,0" BorderBrush="#E6EBF1" BorderThickness="1">
+                            <StackPanel><TextBlock Text="当日盈亏(汇总)" Foreground="#6b7c93" FontSize="12"/><TextBlock Text="{Binding KpiPnlDay}" FontSize="20" FontWeight="Bold"/></StackPanel></Border>
+                        <Border Background="White" CornerRadius="8" Padding="12" BorderBrush="#E6EBF1" BorderThickness="1">
+                            <StackPanel><TextBlock Text="累计盈亏(汇总)" Foreground="#6b7c93" FontSize="12"/><TextBlock Text="{Binding KpiPnlTotal}" FontSize="20" FontWeight="Bold"/></StackPanel></Border>
+                    </UniformGrid>
+
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+                        <Button Content="刷新" Command="{Binding RefreshCommand}" Width="80" Margin="0,0,8,0"/>
+                        <Button Content="授权/吊销" Command="{Binding ToggleAuthorizeCommand}" Width="100" Margin="0,0,8,0"/>
+                        <Button Content="冻结/解冻" Command="{Binding ToggleFreezeCommand}" Width="100" Margin="0,0,8,0"/>
+                        <Button Content="删除客户" Command="{Binding DeleteCustomerCommand}" Width="100" Margin="0,0,8,0"/>
+                        <TextBlock Text="选中一行后操作；双列可改在「资金与风控」" Foreground="#6b7c93" VerticalAlignment="Center"/>
+                    </StackPanel>
+
+                    <Border Background="White" CornerRadius="8" Padding="6" BorderBrush="#E6EBF1" BorderThickness="1">
+                        <DataGrid ItemsSource="{Binding Clients}" SelectedItem="{Binding SelectedClient}"
+                                  AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column"
+                                  GridLinesVisibility="Horizontal" RowHeaderWidth="0" FontSize="12"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="状态" Binding="{Binding StatusText}" Width="56"/>
+                                <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="*"/>
+                                <DataGridTextColumn Header="账号" Binding="{Binding Account}" Width="80"/>
+                                <DataGridTextColumn Header="延迟" Binding="{Binding LatencyText}" Width="64"/>
+                                <DataGridTextColumn Header="客户总资金" Binding="{Binding TotalAsset, StringFormat=N2}" Width="110"/>
+                                <DataGridTextColumn Header="可用资金" Binding="{Binding Available, StringFormat=N2}" Width="110"/>
+                                <DataGridTextColumn Header="程序用资上限%" Binding="{Binding ProgramUseRatio}" Width="100"/>
+                                <DataGridTextColumn Header="当日盈亏" Binding="{Binding PnlDay, StringFormat=N2}" Width="90"/>
+                                <DataGridTextColumn Header="累计盈亏" Binding="{Binding PnlTotal, StringFormat=N2}" Width="90"/>
+                                <DataGridCheckBoxColumn Header="授权" Binding="{Binding Authorized}" Width="42"/>
+                                <DataGridCheckBoxColumn Header="运行" Binding="{Binding Running}" Width="42"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Border>
+                </DockPanel>
+            </TabItem>
+
+            <!-- ========== 资金与风控 ========== -->
+            <TabItem Header="资金与风控">
+              <DockPanel Margin="6">
+                <Border DockPanel.Dock="Top" Background="White" CornerRadius="8" Padding="10" Margin="0,0,0,8" BorderBrush="#E6EBF1" BorderThickness="1">
+                    <DockPanel>
+                        <TextBlock Text="配置对象：" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                        <ComboBox ItemsSource="{Binding ConfigTargets}" DisplayMemberPath="Label"
+                                  SelectedItem="{Binding SelectedConfigTarget}" Width="300" HorizontalAlignment="Left" Margin="6,0,0,0"/>
+                        <TextBlock Text="{Binding ConfigHint}" Foreground="#6b7c93" VerticalAlignment="Center" Margin="14,0,0,0"/>
+                    </DockPanel>
+                </Border>
+                <Grid>
+                    <!-- 参数表单（股票池已移至独立「股票池」标签页） -->
+                    <Border Background="White" CornerRadius="8" Padding="14" BorderBrush="#E6EBF1" BorderThickness="1" HorizontalAlignment="Stretch">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <TextBlock Text="{Binding SelectedConfigTarget.Label}" FontWeight="Bold" Margin="0,0,0,10"/>
+                                <CheckBox Content="运行（开启自动交易）" IsChecked="{Binding CfgRunning}" Margin="0,0,0,8"/>
+
+                                <!-- 双列铺满：左=资金/单股/止盈止损；右=风控闸门/下单执行/收盘失联 -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="32"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- 左列 -->
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="程序可用资金（占比% 与 上限元 二选一，一个非0另一个自动归0）" FontWeight="SemiBold" Foreground="#33455a" Margin="0,2,0,4" TextWrapping="Wrap"/>
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="程序使用资金最大占比(%)" Style="{StaticResource Lbl}" Width="180"/><TextBox Text="{Binding CfgProgramUseRatio}" Style="{StaticResource Fld}"/></StackPanel>
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="程序交易资金上限(元)" Style="{StaticResource Lbl}" Width="180"/><TextBox Text="{Binding CfgCapitalLimit}" Style="{StaticResource Fld}"/></StackPanel>
+
+                                        <Separator Margin="0,8"/>
+                                        <TextBlock Text="单股建仓规模（资金占比%=仓位上限 / 风险占比%=止损亏损上限，并行：均非0时风险定仓再按资金占比封顶；各自0=关闭）" FontWeight="SemiBold" Foreground="#33455a" Margin="0,2,0,4" TextWrapping="Wrap"/>
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="单股资金占比(%)" Style="{StaticResource Lbl}" Width="180"/><TextBox Text="{Binding CfgPerStockCapitalRatio}" Style="{StaticResource Fld}"/></StackPanel>
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="单股风险占比(%)" Style="{StaticResource Lbl}" Width="180"/><TextBox Text="{Binding CfgPerStockRiskRatio}" Style="{StaticResource Fld}"/></StackPanel>
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="定仓计算基数" Style="{StaticResource Lbl}" Width="180"/>
+                                            <ComboBox ItemsSource="{Binding SizingBasisOptions}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding CfgSizingBasis}" Width="130" HorizontalAlignment="Left"/></StackPanel>
+
+                                        <Separator Margin="0,8"/>
+                                        <TextBlock Text="止盈 / 止损" FontWeight="SemiBold" Foreground="#33455a" Margin="0,2,0,4"/>
+                                        <CheckBox Content="是否止盈（触发固定止盈离场）" IsChecked="{Binding CfgEnableTp}" Margin="0,0,0,4"/>
+                                        <CheckBox Content="是否止损" IsChecked="{Binding CfgEnableSl}" Margin="0,0,0,4"/>
+                                        <CheckBox Content="启用 ATR 移动止损" IsChecked="{Binding CfgEnableAtrStop}" Margin="0,0,0,4"/>
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="ATR移动止损倍数" Style="{StaticResource Lbl}" Width="180"/><TextBox Text="{Binding CfgAtrMult}" Style="{StaticResource Fld}"/></StackPanel>
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="移动止损仓位比例(%)" Style="{StaticResource Lbl}" Width="180"/><TextBox Text="{Binding CfgTrailRatio}" Style="{StaticResource Fld}"/></StackPanel>
+                                        <TextBlock Text="移动止损触发时平仓比例，默认50=半仓，余下靠卖出/止损信号离场" Foreground="#6b7c93" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                    </StackPanel>
+
+                                    <!-- 右列 -->
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="风控闸门（与 Web 一致）" FontWeight="SemiBold" Foreground="#33455a" Margin="0,2,0,4"/>
+                                        <CheckBox Content="大盘日图风控（上证 D1 看涨才买入）" IsChecked="{Binding CfgGateMktD1}" Margin="0,0,0,4"/>
+                                        <CheckBox Content="日图信号风控（上证 60m 可买入才买入）" IsChecked="{Binding CfgGateMktBuyable}" Margin="0,0,0,4"/>
+                                        <CheckBox Content="个股日图风控（个股 D1 看涨才买入）" IsChecked="{Binding CfgGateStockD1}" Margin="0,0,0,4"/>
+                                        <CheckBox Content="均线风控（60m MA短 &gt; MA长 才买入）" IsChecked="{Binding CfgGateMa}" Margin="0,0,0,4"/>
+                                        <CheckBox Content="均线止损（60m MA短 &lt; MA长 则平仓）" IsChecked="{Binding CfgMaStop}" Margin="0,0,0,4"/>
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="60m均线短/长周期" Style="{StaticResource Lbl}" Width="180"/><TextBox Text="{Binding CfgMaFast}" Width="50"/><TextBlock Text=" / " VerticalAlignment="Center"/><TextBox Text="{Binding CfgMaSlow}" Width="50"/></StackPanel>
+                                        <CheckBox Content="日图均线风控（日图 MA短 &gt;= MA长 才买入，默认开）" IsChecked="{Binding CfgGateDailyMa}" Margin="0,4,0,4"/>
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="日图均线短/长周期" Style="{StaticResource Lbl}" Width="180"/><TextBox Text="{Binding CfgDailyMaFast}" Width="50"/><TextBlock Text=" / " VerticalAlignment="Center"/><TextBox Text="{Binding CfgDailyMaSlow}" Width="50"/></StackPanel>
+                                        <CheckBox Content="15分钟确认（开仓需 15m 出现牛 BOS/CHoCH，默认开）" IsChecked="{Binding CfgM15Confirm}" Margin="0,4,0,4"/>
+
+                                        <Separator Margin="0,8"/>
+                                        <TextBlock Text="下单执行（回测/实盘真实下单；±溢价封顶 + 大单分笔）" FontWeight="SemiBold" Foreground="#33455a" Margin="0,2,0,4" TextWrapping="Wrap"/>
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="下单溢价上限(%)" Style="{StaticResource Lbl}" Width="180"/><TextBox Text="{Binding CfgExecPremiumPct}" Style="{StaticResource Fld}"/></StackPanel>
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="分笔金额阈值(元)" Style="{StaticResource Lbl}" Width="180"/><TextBox Text="{Binding CfgSliceAmount}" Style="{StaticResource Fld}"/></StackPanel>
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="分笔频率上限(笔/秒)" Style="{StaticResource Lbl}" Width="180"/><TextBox Text="{Binding CfgMaxOrdersPerSec}" Style="{StaticResource Fld}"/></StackPanel>
+                                        <CheckBox Content="使用融资买入（仅信用账户；开启则优先用融资额度买可融资标的，不可融资/额度不足用现金）" IsChecked="{Binding CfgUseMarginFinancing}" Margin="0,4,0,4"/>
+
+                                        <Separator Margin="0,8"/>
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="收盘禁单时刻" Style="{StaticResource Lbl}" Width="180"/><TextBox Text="{Binding CfgNoOrderAfter}" Style="{StaticResource Fld}"/></StackPanel>
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="失联策略" Style="{StaticResource Lbl}" Width="180"/>
+                                            <ComboBox ItemsSource="{Binding OfflinePolicyOptions}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding CfgOfflinePolicy}" Width="150" HorizontalAlignment="Left"/></StackPanel>
+                                    </StackPanel>
+                                </Grid>
+
+                                <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                                    <Button Content="保存配置" Command="{Binding SaveConfigCommand}" Width="110" Margin="0,0,8,0"/>
+                                    <Button Content="读取配置" Command="{Binding ReloadConfigCommand}" Width="110"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+                </Grid>
+              </DockPanel>
+            </TabItem>
+
+            <!-- ========== 股票池（全局 + 单客户覆盖） ========== -->
+            <TabItem Header="股票池">
+              <DockPanel Margin="6">
+                <TextBlock DockPanel.Dock="Bottom" Text="{Binding PoolStatus}" Foreground="#1565C0" Margin="2,8,0,0"/>
+                <!-- 收盘后自动更新股票池 -->
+                <Border DockPanel.Dock="Top" Background="White" CornerRadius="8" Padding="12" Margin="0,0,0,8" BorderBrush="#E6EBF1" BorderThickness="1">
+                    <StackPanel>
+                        <TextBlock Text="收盘后自动更新股票池" FontWeight="Bold"/>
+                        <TextBlock Text="交易日按周期到设定时刻自动：deepcode 每日选股→客户端日图风控+MA5&gt;MA200 验证→入池/移除(MA5&lt;MA200)/持仓纳入→池满则 deepcode「筛选股票池」淘汰至上限。需君智客户端在线，否则跳过。keep 人工锁定股永不自动移除。" Foreground="#6b7c93" FontSize="11" Margin="0,2,0,6" TextWrapping="Wrap"/>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <CheckBox Content="启用" IsChecked="{Binding AutoScanEnabled}" VerticalAlignment="Center"/>
+                            <TextBlock Text="周期：" Margin="14,0,0,0" VerticalAlignment="Center"/>
+                            <ComboBox ItemsSource="{Binding PoolPeriodOptions}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding PoolUpdatePeriod}" Width="110" VerticalAlignment="Center"/>
+                            <TextBlock Text="时间：" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                            <TextBox Text="{Binding PoolUpdateTime}" Width="60" VerticalAlignment="Center"/>
+                            <TextBlock Text="池上限：" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                            <TextBox Text="{Binding PoolMaxCount}" Width="60" VerticalAlignment="Center"/>
+                            <TextBlock Text="(0=不限)" Foreground="#6b7c93" Margin="2,0,0,0" VerticalAlignment="Center"/>
+                            <Button Content="保存设置" Command="{Binding SaveScanSettingsCommand}" Width="80" Margin="12,0,0,0"/>
+                            <Button Content="立即执行整套更新" Command="{Binding RunPoolUpdateCommand}" Width="130" Margin="6,0,0,0"/>
+                            <Button Content="刷新状态" Command="{Binding RefreshPoolUpdateStatusCommand}" Width="80" Margin="6,0,0,0"/>
+                            <TextBlock Text="{Binding ScanStatus}" Foreground="#1565C0" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding PoolUpdateSummary}" Foreground="#1565C0" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                        <Expander Header="分步日志 / 本轮增删" Margin="0,2,0,0">
+                            <TextBox Text="{Binding PoolUpdateSteps, Mode=OneWay}" IsReadOnly="True" TextWrapping="NoWrap" FontSize="11"
+                                     Height="120" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" FontFamily="Consolas"/>
+                        </Expander>
+                    </StackPanel>
+                </Border>
+                <!-- 客户端验证回合（下发 / 结果 / 加入通过项） -->
+                <Border DockPanel.Dock="Top" Background="White" CornerRadius="8" Padding="12" Margin="0,0,0,8" BorderBrush="#E6EBF1" BorderThickness="1">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="客户端验证回合（日图风控+MA5&gt;MA200）" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <Button Content="下发候选验证" Command="{Binding ValidatePoolCommand}" Width="110" Margin="14,0,0,0"/>
+                            <Button Content="刷新结果" Command="{Binding RefreshValidationCommand}" Width="80" Margin="6,0,0,0"/>
+                            <Button Content="加入通过项" Command="{Binding AddPassedCommand}" Width="90" Margin="6,0,0,0"/>
+                            <TextBlock Text="{Binding ValMsg}" Foreground="#1565C0" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <TextBlock Text="候选来自「DeepSeek 选股」页的更新股票池测试；下发给在线客户端验证，通过项可加入池。" Foreground="#6b7c93" FontSize="11" Margin="0,2,0,4"/>
+                        <DataGrid ItemsSource="{Binding ValRows}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
+                                  HeadersVisibility="Column" RowHeaderWidth="0" FontSize="12" MaxHeight="160">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="代码" Binding="{Binding Symbol}" Width="110"/>
+                                <DataGridTextColumn Header="通过" Binding="{Binding PassText}" Width="56"/>
+                                <DataGridTextColumn Header="D1看涨" Binding="{Binding D1Text}" Width="64"/>
+                                <DataGridTextColumn Header="MA达标" Binding="{Binding MaText}" Width="64"/>
+                                <DataGridTextColumn Header="原因" Binding="{Binding Reason}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
+                </Border>
+                <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+
+                    <!-- 上：全局股票池 -->
+                    <Border Grid.Row="0" Background="White" CornerRadius="8" Padding="12" Margin="0,0,0,8" BorderBrush="#E6EBF1" BorderThickness="1">
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                                <StackPanel>
+                                    <TextBlock Text="全局股票池（所有客户共用 · 仅管理员）" FontWeight="Bold"/>
+                                    <TextBlock Text="增删股票成员 + 设默认参数；删除某只后所有客户都不再操作它。空池 = 全市场扫描。" Foreground="#6b7c93" FontSize="11"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                    <Button Content="+ 添加股票" Command="{Binding AddPoolEntryCommand}" Width="90" Margin="0,0,6,0"/>
+                                    <Button Content="- 删除选中" Command="{Binding RemovePoolEntryCommand}" Width="90" Margin="0,0,6,0"/>
+                                    <Button Content="校验/补名" Command="{Binding ResolvePoolNamesCommand}" Width="80" Margin="0,0,6,0"/>
+                                    <Button Content="读取" Command="{Binding LoadGlobalPoolCommand}" Width="60" Margin="0,0,6,0"/>
+                                    <Button Content="保存全局池" Command="{Binding SaveGlobalPoolCommand}" Width="100"/>
+                                </StackPanel>
+                            </DockPanel>
+                            <DataGrid ItemsSource="{Binding PoolEntries}" SelectedItem="{Binding SelectedPoolEntry}"
+                                      AutoGenerateColumns="False" CanUserAddRows="False" HeadersVisibility="Column" RowHeaderWidth="0" FontSize="13">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="股票代码" Binding="{Binding Symbol}" Width="110"/>
+                                    <DataGridTextColumn Header="名称(自动)" Binding="{Binding Name}" Width="90" IsReadOnly="True"/>
+                                    <DataGridTextColumn Header="买入最大资金比例" Binding="{Binding MaxCapitalRatio, StringFormat=0.####}" Width="120"/>
+                                    <DataGridTextColumn Header="单股资金上限(元)" Binding="{Binding MaxPositionAmount, StringFormat=N0}" Width="120"/>
+                                    <DataGridTextColumn Header="最大风险比例" Binding="{Binding MaxRiskRatio, StringFormat=0.####}" Width="100"/>
+                                    <DataGridCheckBoxColumn Header="自动止盈" Binding="{Binding AutoTp}" Width="64"/>
+                                    <DataGridCheckBoxColumn Header="自动止损" Binding="{Binding AutoSl}" Width="64"/>
+                                    <DataGridCheckBoxColumn Header="移动止损" Binding="{Binding AutoTrail}" Width="64"/>
+                                    <DataGridTextColumn Header="移动止损仓位%" Binding="{Binding TrailRatio, StringFormat=0.##}" Width="100"/>
+                                    <DataGridCheckBoxColumn Header="自动做T" Binding="{Binding AutoT}" Width="64"/>
+                                    <DataGridTextColumn Header="做T仓位%" Binding="{Binding TRatio, StringFormat=0.##}" Width="76"/>
+                                    <DataGridCheckBoxColumn Header="保留" Binding="{Binding Keep}" Width="50"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- 下：单客户覆盖 -->
+                    <Border Grid.Row="1" Background="White" CornerRadius="8" Padding="12" BorderBrush="#E6EBF1" BorderThickness="1">
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                                <StackPanel>
+                                    <TextBlock Text="单客户覆盖（成员锁定为全局，仅改逐只参数）" FontWeight="Bold"/>
+                                    <TextBlock Text="勾选「自定义」用本行参数覆盖；改任一参数自动自定义；取消勾选=该只跟随全局。" Foreground="#6b7c93" FontSize="11"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                    <TextBlock Text="客户：" VerticalAlignment="Center"/>
+                                    <ComboBox ItemsSource="{Binding Clients}" DisplayMemberPath="Name"
+                                              SelectedItem="{Binding PoolOverrideClient}" Width="180" Margin="0,0,6,0"/>
+                                    <Button Content="读取" Command="{Binding LoadClientPoolCommand}" Width="70" Margin="0,0,6,0"/>
+                                    <Button Content="一键还原全局" Command="{Binding RestoreAllToGlobalCommand}" Width="110" Margin="0,0,6,0"/>
+                                    <Button Content="保存覆盖" Command="{Binding SaveClientPoolCommand}" Width="90"/>
+                                </StackPanel>
+                            </DockPanel>
+                            <DataGrid ItemsSource="{Binding ClientPoolRows}"
+                                      AutoGenerateColumns="False" CanUserAddRows="False" HeadersVisibility="Column" RowHeaderWidth="0" FontSize="13">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="股票代码" Binding="{Binding Symbol}" Width="110" IsReadOnly="True"/>
+                                    <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="90" IsReadOnly="True"/>
+                                    <DataGridCheckBoxColumn Header="自定义" Binding="{Binding Customized, UpdateSourceTrigger=PropertyChanged}" Width="60"/>
+                                    <DataGridTextColumn Header="买入最大资金比例" Binding="{Binding MaxCapitalRatio, StringFormat=0.####}" Width="120"/>
+                                    <DataGridTextColumn Header="单股资金上限(元)" Binding="{Binding MaxPositionAmount, StringFormat=N0}" Width="120"/>
+                                    <DataGridCheckBoxColumn Header="自动止盈" Binding="{Binding AutoTp, UpdateSourceTrigger=PropertyChanged}" Width="64"/>
+                                    <DataGridCheckBoxColumn Header="自动止损" Binding="{Binding AutoSl, UpdateSourceTrigger=PropertyChanged}" Width="64"/>
+                                    <DataGridCheckBoxColumn Header="移动止损" Binding="{Binding AutoTrail, UpdateSourceTrigger=PropertyChanged}" Width="64"/>
+                                    <DataGridTextColumn Header="移动止损仓位%" Binding="{Binding TrailRatio, StringFormat=0.##, UpdateSourceTrigger=PropertyChanged}" Width="100"/>
+                                    <DataGridCheckBoxColumn Header="自动做T" Binding="{Binding AutoT, UpdateSourceTrigger=PropertyChanged}" Width="64"/>
+                                    <DataGridTextColumn Header="做T仓位%" Binding="{Binding TRatio, StringFormat=0.##}" Width="76"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+              </DockPanel>
+            </TabItem>
+
+            <!-- ========== DeepSeek 选股 ========== -->
+            <TabItem Header="DeepSeek 选股">
+              <DockPanel Margin="6">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                  <StackPanel>
+                    <!-- 配置 -->
+                    <Border Background="White" CornerRadius="8" Padding="12" Margin="0,0,0,8" BorderBrush="#E6EBF1" BorderThickness="1">
+                      <StackPanel>
+                        <DockPanel Margin="0,0,0,6">
+                            <TextBlock Text="DeepSeek 配置（仅管理员 · 与 Web 同源）" FontWeight="Bold"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button Content="读取" Command="{Binding LoadDeepSeekCommand}" Width="70" Margin="0,0,6,0"/>
+                                <Button Content="保存配置" Command="{Binding SaveDeepSeekCommand}" Width="90"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="API Key" Style="{StaticResource Lbl}"/>
+                            <TextBox  Grid.Row="0" Grid.Column="1" Text="{Binding DsApiKey}" Margin="0,3" ToolTip="留空或保留掩码(****)=不修改"/>
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Base URL" Style="{StaticResource Lbl}"/>
+                            <TextBox  Grid.Row="1" Grid.Column="1" Text="{Binding DsBaseUrl}" Margin="0,3"/>
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="模型" Style="{StaticResource Lbl}"/>
+                            <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Margin="0,3">
+                                <ComboBox ItemsSource="{Binding DsModelOptions}" SelectedItem="{Binding DsModel}" Width="220"/>
+                                <CheckBox Content="联网(优先)" IsChecked="{Binding DsWebSearch}" VerticalAlignment="Center" Margin="14,0,0,0"/>
+                                <CheckBox Content="深度思考" IsChecked="{Binding DsDeepThinking}" VerticalAlignment="Center" Margin="14,0,0,0"/>
+                            </StackPanel>
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="温度 / 超时(秒)" Style="{StaticResource Lbl}"/>
+                            <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Margin="0,3">
+                                <TextBox Text="{Binding DsTemperature}" Width="80"/><TextBlock Text=" / " VerticalAlignment="Center"/><TextBox Text="{Binding DsTimeoutSec}" Width="80"/>
+                            </StackPanel>
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="额外参数(JSON)" Style="{StaticResource Lbl}"/>
+                            <TextBox  Grid.Row="4" Grid.Column="1" Text="{Binding DsExtraBody}" Margin="0,3" ToolTip="联网/思考等待确认参数, 合并进请求体"/>
+                            <TextBlock Grid.Row="5" Grid.Column="0" Text="调用模式" Style="{StaticResource Lbl}"/>
+                            <StackPanel Grid.Row="5" Grid.Column="1" Orientation="Horizontal" Margin="0,3">
+                                <ComboBox ItemsSource="{Binding DsModeOptions}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding DsMode}" Width="220"/>
+                                <TextBlock Text="CLI 模式借本机 deepcode 联网；prompt 写 txt、读结果 txt" Foreground="#6b7c93" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                            </StackPanel>
+                            <!-- CLI 联网模式参数（仅 CLI 模式显示） -->
+                            <StackPanel Grid.Row="6" Grid.Column="1" Margin="0,3"
+                                        Visibility="{Binding DsMode, Converter={StaticResource Eq2Vis}, ConverterParameter=cli}">
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                                    <TextBlock Text="工作目录" Style="{StaticResource Lbl}"/><TextBox Text="{Binding DsCliDir}" Width="200"/>
+                                    <TextBlock Text="超时(秒)" Style="{StaticResource Lbl}" Margin="14,0,8,0"/><TextBox Text="{Binding DsCliTimeoutSec}" Width="80"/>
+                                </StackPanel>
+                                <TextBlock Text="命令模板（{promptfile} {outfile} {dir}）" Foreground="#33455a"/>
+                                <TextBox Text="{Binding DsCliCommand}" AcceptsReturn="True" TextWrapping="Wrap" Height="44" FontFamily="Consolas"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                    <TextBlock Text="更新股票池触发语" Style="{StaticResource Lbl}"/><TextBox Text="{Binding DsCliDiscoverPrompt}" Width="240"/>
+                                </StackPanel>
+                                <TextBlock Text="触发 deepcode 的 daily-stock-screener 技能；结果读 {日期}股票扫描结果.txt(纯逗号代码)。目录超 5GB 自动按最旧删除。" Foreground="#6b7c93" FontSize="11" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Text="{Binding DsConfigStatus}" Foreground="#1565C0" Margin="0,4,0,0"/>
+                      </StackPanel>
+                    </Border>
+
+                    <!-- 更新股票池测试 + 验证单只股票 -->
+                    <Border Background="White" CornerRadius="8" Padding="12" Margin="0,0,0,8" BorderBrush="#E6EBF1" BorderThickness="1">
+                      <StackPanel>
+                        <TextBlock Text="更新股票池测试（发现一批待验证代码）" FontWeight="Bold" Margin="0,0,0,4"/>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="日期：" Style="{StaticResource Lbl}"/>
+                            <TextBox Text="{Binding DsTestDate}" Width="150" ToolTip="留空=今日 (YYYY-MM-DD)"/>
+                            <Button Content="运行" Command="{Binding TestDeepSeekCommand}" Width="70" Margin="8,0,0,0"/>
+                            <Button Content="日志(完整回复)" Command="{Binding ShowDsTestLogCommand}" Width="120" Margin="6,0,0,0"/>
+                            <TextBlock Text="{Binding DsTestStatus}" Foreground="#6b7c93" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding DsTestCodes}" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,0"/>
+
+                        <Separator Margin="0,10"/>
+                        <TextBlock Text="验证单只股票（买入等级打分 0-10，&gt;6 可加入池）" FontWeight="Bold" Margin="0,0,0,4"/>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="代码：" Style="{StaticResource Lbl}"/>
+                            <TextBox Text="{Binding DsScoreCode}" Width="150" ToolTip="如 000002.SZ"/>
+                            <Button Content="DeepSeek 打分" Command="{Binding ScoreStockCommand}" Width="110" Margin="8,0,0,0"/>
+                            <Button Content="日志(完整回复)" Command="{Binding ShowDsScoreLogCommand}" Width="120" Margin="6,0,0,0"/>
+                            <Button Content="加入股票池" Command="{Binding AddScoredToPoolCommand}" Width="100" Margin="6,0,0,0"
+                                    Visibility="{Binding DsCanAddToPool, Converter={StaticResource Eq2Vis}, ConverterParameter=True}"/>
+                            <TextBlock Text="{Binding DsScoreStatus}" Foreground="#6b7c93" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding DsScoreResult}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                      </StackPanel>
+                    </Border>
+
+                    <!-- 调用记录 -->
+                    <Border Background="White" CornerRadius="8" Padding="12" BorderBrush="#E6EBF1" BorderThickness="1" Height="320">
+                      <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <TextBlock Text="DeepSeek 调用记录（WEB+WPF 共用 · 内存保留，重启清空）" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button Content="刷新" Command="{Binding RefreshDsCallsCommand}" Width="70" Margin="0,0,6,0"/>
+                                <Button Content="查看完整回复" Command="{Binding ShowDsCallLogCommand}" Width="110"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <TextBlock DockPanel.Dock="Bottom" Text="{Binding DsCallsStatus}" Foreground="#6b7c93" Margin="0,4,0,0"/>
+                        <DataGrid ItemsSource="{Binding DsCalls}" SelectedItem="{Binding SelectedDsCall}"
+                                  AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
+                                  HeadersVisibility="Column" RowHeaderWidth="0" FontSize="12" GridLinesVisibility="Horizontal">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="时间" Binding="{Binding TimeText}" Width="120"/>
+                                <DataGridTextColumn Header="类型" Binding="{Binding Kind}" Width="90"/>
+                                <DataGridTextColumn Header="入参" Binding="{Binding Input}" Width="120"/>
+                                <DataGridTextColumn Header="模型" Binding="{Binding Model}" Width="130"/>
+                                <DataGridTextColumn Header="结果" Binding="{Binding OkText}" Width="56"/>
+                                <DataGridTextColumn Header="摘要" Binding="{Binding Summary}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                      </DockPanel>
+                    </Border>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </TabItem>
+
+            <!-- ========== 服务与接入 ========== -->
+            <TabItem Header="服务与接入">
+                <StackPanel Margin="16" MaxWidth="720" HorizontalAlignment="Left">
+                    <Border Background="White" CornerRadius="8" Padding="16" Margin="0,0,0,12" BorderBrush="#E6EBF1" BorderThickness="1">
+                        <StackPanel>
+                            <TextBlock Text="接入密钥（防 CC：客户端连接必带此密钥，再校验账户+交易密码）" FontWeight="Bold" Margin="0,0,0,8"/>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBox Text="{Binding AccessKey, Mode=OneWay}" IsReadOnly="True" Width="360" VerticalAlignment="Center" FontFamily="Consolas"/>
+                                <Button Content="复制" Command="{Binding CopyAccessKeyCommand}" Width="70" Margin="8,0,0,0"/>
+                                <Button Content="重置密钥" Command="{Binding ResetAccessKeyCommand}" Width="90" Margin="8,0,0,0"/>
+                            </StackPanel>
+                            <TextBlock Text="客户端需在配置中填入该密钥（请求头 X-Access-Key）。" Foreground="#6b7c93" Margin="0,6,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Background="White" CornerRadius="8" Padding="16" Margin="0,0,0,12" BorderBrush="#E6EBF1" BorderThickness="1">
+                        <StackPanel>
+                            <TextBlock Text="监听端口" FontWeight="Bold" Margin="0,0,0,8"/>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBox Text="{Binding PortInput}" Width="120" VerticalAlignment="Center"/>
+                                <Button Content="保存端口" Command="{Binding SavePortCommand}" Width="90" Margin="8,0,0,0"/>
+                                <TextBlock Text="（保存后重启程序生效）" Foreground="#6b7c93" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border Background="White" CornerRadius="8" Padding="16" BorderBrush="#E6EBF1" BorderThickness="1">
+                        <StackPanel>
+                            <TextBlock Text="Web 后台" FontWeight="Bold" Margin="0,0,0,8"/>
+                            <Button Content="打开 Web 后台" Command="{Binding OpenWebCommand}" Width="140" HorizontalAlignment="Left"/>
+                            <TextBlock Text="{Binding ServiceInfo}" Foreground="#6b7c93" Margin="0,8,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </TabItem>
+
+            <TabItem Header="运行日志">
+                <DockPanel Margin="12">
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <TextBlock Text="客户端连接 / 断开 / 注册（今日，自动刷新）" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <Button Content="刷新" Command="{Binding RefreshConnLogsCommand}" Width="70" Margin="12,0,0,0"/>
+                        <TextBlock Text="{Binding ConnLogStatus}" Foreground="#6b7c93" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                    </StackPanel>
+                    <DataGrid ItemsSource="{Binding ConnLogs}" AutoGenerateColumns="False" IsReadOnly="True"
+                              CanUserAddRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="时间" Binding="{Binding TimeText}" Width="130"/>
+                            <DataGridTextColumn Header="客户" Binding="{Binding Name}" Width="120"/>
+                            <DataGridTextColumn Header="账号" Binding="{Binding Account}" Width="90"/>
+                            <DataGridTextColumn Header="事件" Binding="{Binding EventText}" Width="80"/>
+                            <DataGridTextColumn Header="客户端ID" Binding="{Binding ClientId}" Width="180"/>
+                            <DataGridTextColumn Header="详情" Binding="{Binding Detail}" Width="*"/>
+                            <DataGridTextColumn Header="IP" Binding="{Binding Ip}" Width="110"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>
