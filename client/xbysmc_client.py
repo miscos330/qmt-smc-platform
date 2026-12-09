@@ -445,6 +445,7 @@ AUCTION_REVALIDATE  = True     # re-confirm the buy signal before placing the au
 DEFERRED_STATE_FILE = "junzhi_deferred.json"   # next-auction queue persistence (next to log)
 OWNED_STATE_FILE = "junzhi_owned.json"         # strategy-owned rounds persistence (next to log)
 PLANS_STATE_FILE = "junzhi_plans.json"         # 220 plan-task queue persistence (next to log)
+PROTECTIONS_STATE_FILE = "junzhi_protections.json"  # dynamic protection locks (stoploss/drawdown)
 INSTANCE_FILE = "junzhi_instance.json"         # 226 newest-init token file: every init() claims
                                                # trading ownership by writing its id here; an older
                                                # instance still running (JunZhi param-toggle/reload
@@ -953,7 +954,7 @@ class SMCEngine:
         self.warming = True
 
         self.at_open = []; self.at_high = []; self.at_low = []
-        self.at_close = []; self.at_time = []
+        self.at_close = []; self.at_time = []; self.at_vol = []
 
         self.trend = 0
         self.top_y = 0.0; self.btm_y = 0.0
@@ -1179,8 +1180,11 @@ ICT_BULL_MSS = 1
 ICT_BEAR_MSS = 2
 ICT_BULL_BOS = 3
 ICT_BEAR_BOS = 4
+ICT_BULL_LIQ_SWEEP = 5
+ICT_BEAR_LIQ_SWEEP = 6
 _ICT_NAME = {ICT_BULL_MSS: "BULL_MSS", ICT_BEAR_MSS: "BEAR_MSS",
-             ICT_BULL_BOS: "BULL_BOS", ICT_BEAR_BOS: "BEAR_BOS"}
+             ICT_BULL_BOS: "BULL_BOS", ICT_BEAR_BOS: "BEAR_BOS",
+             ICT_BULL_LIQ_SWEEP: "BULL_LIQ_SWEEP", ICT_BEAR_LIQ_SWEEP: "BEAR_LIQ_SWEEP"}
 
 
 class IctEv:
@@ -1199,11 +1203,40 @@ class IctEv:
 
 
 class IctOB:
-    __slots__ = ("top", "btm", "loc", "breaker", "break_loc")
+    __slots__ = ("top", "btm", "loc", "breaker", "break_loc", "ob_vol", "vol_ratio", "ob_strength")
 
-    def __init__(self, top, btm, loc):
+    def __init__(self, top, btm, loc, ob_vol=0.0, vol_ratio=0.0, ob_strength=0.0):
         self.top = top; self.btm = btm; self.loc = loc
         self.breaker = False; self.break_loc = None
+        self.ob_vol = float(ob_vol)
+        self.vol_ratio = float(vol_ratio)
+        self.ob_strength = float(ob_strength)
+
+
+class IctLiquidity:
+    """Causal Equal-Highs (EQH, bull=False) / Equal-Lows (EQL, bull=True) liquidity pool."""
+    __slots__ = ("bull", "level", "start_t", "end_t", "touches", "swept", "sweep_t")
+
+    def __init__(self, bull, level, start_t, end_t, touches=2):
+        self.bull = bool(bull)
+        self.level = float(level)
+        self.start_t = start_t
+        self.end_t = end_t
+        self.touches = int(touches)
+        self.swept = False
+        self.sweep_t = None
+
+
+class IctSweep:
+    """Causal liquidity sweep event (wick pierces active EQH/EQL pool and closes back inside)."""
+    __slots__ = ("kind", "level", "wick", "close", "t")
+
+    def __init__(self, kind, level, wick, close, t):
+        self.kind = kind
+        self.level = float(level)
+        self.wick = float(wick)
+        self.close = float(close)
+        self.t = t
 
 
 class IctFVG:
@@ -1228,7 +1261,7 @@ class ICTEngine:
         self.warming = True
 
         self.at_open = []; self.at_high = []; self.at_low = []
-        self.at_close = []; self.at_time = []
+        self.at_close = []; self.at_time = []; self.at_vol = []
 
         # ZigZag deques, index 0 = head (most recent). pre-seed length 2 with
         # neutral d=0 so get(2)-style access never indexes past the end early.
@@ -1255,15 +1288,26 @@ class ICTEngine:
         self._imb_dn_prev = False
 
         self.last_events = []
+        self.liq_pools = []           # causal EQH/EQL pools (most recent first)
+        self.last_sweeps = []         # causal liquidity sweep events emitted on last bar
+        self._atr_val = 0.0
+        self._atr_n = 0
 
     # ---- rolling buffer ----
-    def _append(self, o, h, l, c, t):
+    def _append(self, o, h, l, c, t, vol=0.0):
+        prev_c = self.at_close[-1] if self.at_close else o
+        tr = max(h - l, abs(h - prev_c), abs(l - prev_c))
+        self._atr_n += 1
+        if self._atr_n <= 14:
+            self._atr_val = ((self._atr_val * (self._atr_n - 1)) + tr) / float(self._atr_n)
+        else:
+            self._atr_val = (self._atr_val * 13.0 + tr) / 14.0
         self.at_open.append(o); self.at_high.append(h); self.at_low.append(l)
-        self.at_close.append(c); self.at_time.append(t)
+        self.at_close.append(c); self.at_time.append(t); self.at_vol.append(max(0.0, float(vol or 0.0)))
         if len(self.at_close) > self.cap:
             rem = len(self.at_close) - self.cap
             del self.at_open[:rem]; del self.at_high[:rem]; del self.at_low[:rem]
-            del self.at_close[:rem]; del self.at_time[:rem]
+            del self.at_close[:rem]; del self.at_time[:rem]; del self.at_vol[:rem]
 
     def _hir(self, frm, to):
         return max(self.at_high[frm:to + 1])
@@ -1396,7 +1440,8 @@ class ICTEngine:
                 m_lo = bmin(bi)
                 if m_lo < minima:
                     minima = m_lo; maxima = bmax(bi); loc = self.at_time[bi]
-            self.bull_obs.insert(0, IctOB(maxima, minima, loc))
+            ob_vol, vol_ratio, ob_strength = self._ob_volume_metrics(b, bull=True)
+            self.bull_obs.insert(0, IctOB(maxima, minima, loc, ob_vol, vol_ratio, ob_strength))
             if len(self.bull_obs) > self.max_ob:
                 self.bull_obs.pop()
         for ob in list(self.bull_obs):              # breaker maintenance
@@ -1421,7 +1466,8 @@ class ICTEngine:
                 m_hi = bmax(bi)
                 if m_hi > maxima:
                     maxima = m_hi; minima = bmin(bi); loc = self.at_time[bi]
-            self.bear_obs.insert(0, IctOB(maxima, minima, loc))
+            ob_vol, vol_ratio, ob_strength = self._ob_volume_metrics(b, bull=False)
+            self.bear_obs.insert(0, IctOB(maxima, minima, loc, ob_vol, vol_ratio, ob_strength))
             if len(self.bear_obs) > self.max_ob:
                 self.bear_obs.pop()
         for ob in list(self.bear_obs):
@@ -1492,6 +1538,73 @@ class ICTEngine:
             if high0 > f.top:
                 f.active = False; self.bear_fvgs.remove(f)
 
+    def _ob_volume_metrics(self, b, bull=True):
+        """Causal 3-bar displacement volume & institutional strength score (0..100).
+        Uses only bars <= b (zero look-ahead)."""
+        v0 = self.at_vol[b] if b < len(self.at_vol) else 0.0
+        v1 = self.at_vol[b - 1] if b >= 1 else 0.0
+        v2 = self.at_vol[b - 2] if b >= 2 else 0.0
+        ob_vol = v0 + v1 + v2
+        if ob_vol <= 0.0:
+            return (0.0, 0.0, 0.0)
+        j0 = max(0, b - 19)
+        seg = self.at_vol[j0:b + 1]
+        avg_v = (sum(seg) / float(len(seg))) if seg else 0.0
+        vol_ratio = (ob_vol / (3.0 * avg_v)) if avg_v > 0.0 else 0.0
+        hi_v = (v0 + v1) if bull else v2
+        lo_v = v2 if bull else (v0 + v1)
+        mx = max(hi_v, lo_v)
+        strength = (min(hi_v, lo_v) / mx * 100.0) if mx > 0.0 else 0.0
+        return (round(ob_vol, 2), round(vol_ratio, 3), round(strength, 2))
+
+    def _update_liquidity(self, b):
+        """Causal EQH/EQL clustering from ALREADY-CONFIRMED ZigZag pivots + sweep detection."""
+        tol = max(self._atr_val * 0.35, self.at_close[b] * 0.0025)
+        if tol <= 0.0:
+            return
+        # Check if latest confirmed pivot clusters with an earlier same-direction pivot
+        if len(self.zz_d) >= 3 and self.zz_d[0] in (1, -1) and self.zz_x[0] is not None:
+            cur_d = self.zz_d[0]
+            cur_y = self.zz_y[0]
+            cur_x = self.zz_x[0]
+            bull_pool = (cur_d == -1)   # equal lows -> sell-side liquidity below price
+            for k in range(1, min(len(self.zz_d), 14)):
+                if self.zz_d[k] != cur_d or self.zz_x[k] is None:
+                    continue
+                if abs(self.zz_y[k] - cur_y) <= tol:
+                    avg_lvl = (self.zz_y[k] + cur_y) * 0.5
+                    # Merge into existing active pool if close, else append new pool
+                    merged = False
+                    for p in self.liq_pools:
+                        if (not p.swept) and p.bull == bull_pool and abs(p.level - avg_lvl) <= tol:
+                            if p.end_t != cur_x:
+                                p.level = (p.level * p.touches + cur_y) / float(p.touches + 1)
+                                p.end_t = cur_x
+                                p.touches += 1
+                            merged = True
+                            break
+                    if not merged:
+                        self.liq_pools.insert(0, IctLiquidity(bull_pool, avg_lvl, self.zz_x[k], cur_x, touches=2))
+                        if len(self.liq_pools) > self.max_ob:
+                            self.liq_pools.pop()
+                    break
+
+        # Detect causal liquidity sweeps on the just-closed bar b
+        hi = self.at_high[b]; lo = self.at_low[b]; cl = self.at_close[b]; bt = self.at_time[b]
+        for p in self.liq_pools:
+            if p.swept:
+                continue
+            if p.bull and lo < p.level and cl > p.level:
+                p.swept = True
+                p.sweep_t = bt
+                if not self.warming:
+                    self.last_sweeps.append(IctSweep(ICT_BULL_LIQ_SWEEP, p.level, lo, cl, bt))
+            elif (not p.bull) and hi > p.level and cl < p.level:
+                p.swept = True
+                p.sweep_t = bt
+                if not self.warming:
+                    self.last_sweeps.append(IctSweep(ICT_BEAR_LIQ_SWEEP, p.level, hi, cl, bt))
+
     # ---- driver ----
     def _process_last(self):
         b = len(self.at_close) - 1
@@ -1501,16 +1614,18 @@ class ICTEngine:
         self._update_mss(b)
         self._update_obs(b)
         self._update_fvg(b)
+        self._update_liquidity(b)
 
-    def update(self, o, h, l, c, t):
+    def update(self, o, h, l, c, t, vol=0.0):
         self.last_events = []
-        self._append(o, h, l, c, t)
+        self.last_sweeps = []
+        self._append(o, h, l, c, t, vol=vol)
         self._process_last()
         return self.last_events
 
-    def warmup_bar(self, o, h, l, c, t):
-        """Warmup feed: build ZZ/MSS/OB state but emit no events."""
-        self._append(o, h, l, c, t)
+    def warmup_bar(self, o, h, l, c, t, vol=0.0):
+        """Warmup feed: build ZZ/MSS/OB/FVG/Liquidity state but emit no events."""
+        self._append(o, h, l, c, t, vol=vol)
         self._process_last()
 
     def finish_warmup(self):
@@ -2196,6 +2311,7 @@ def run_symbol_strategy(cfg, symbol, bars, times, pe=None, broker_cost=0.0,
     # unbroken bull OB + fresh bull MSS; condition B = standalone fresh bull MSS
     # near the 20MA). When ict_on is False the entire ICT branch is skipped, so
     # the SMC-only signal stream is unchanged (zero regression).
+    pe = pe or {}
     if pe.get("ict_enabled") is not None:
         ict_on = bool(pe.get("ict_enabled"))
     else:
@@ -2204,7 +2320,6 @@ def run_symbol_strategy(cfg, symbol, bars, times, pe=None, broker_cost=0.0,
     ict_ma_h = int(cfg.p("ict_ma_60m", 20))   # 60m MA for condition B price filter
     pos_owner = None                          # 'smc'/'ict' -> which logic manages the pos
     # ---- price-stop switches (gated) -------------------------------
-    pe = pe or {}
     auto_sl = bool(pe.get("auto_sl", False))
     auto_tp = bool(pe.get("auto_tp", False))
     # ATR trailing stop gate: per-stock auto_trail overrides the
@@ -3025,7 +3140,7 @@ def build_bars_payload(code, period, rec, name="", req_id="", max_zones=18):
             "volume": round(max(0.0, vv if math.isfinite(vv) else 0.0), 2),
         })
         try:
-            ict.update(ov, hv, lv, cv, int(ts))
+            ict.update(ov, hv, lv, cv, int(ts), vol=vv)
         except Exception:
             pass
 
@@ -3046,6 +3161,8 @@ def build_bars_payload(code, period, rec, name="", req_id="", max_zones=18):
                     "end_ts": et if et >= st else last_ts,
                     "active": not bool(getattr(ob, "breaker", False)),
                     "breaker": bool(getattr(ob, "breaker", False)),
+                    "vol_ratio": round(float(getattr(ob, "vol_ratio", 0.0)), 3),
+                    "strength": round(float(getattr(ob, "ob_strength", 0.0)), 2),
                 })
             except Exception:
                 continue
@@ -3068,6 +3185,23 @@ def build_bars_payload(code, period, rec, name="", req_id="", max_zones=18):
             except Exception:
                 continue
 
+    liq_pools = []
+    for lp in (getattr(ict, "liq_pools", []) or [])[:max_zones]:
+        try:
+            st = int(lp.start_t) if lp.start_t else first_ts
+            et = int(lp.sweep_t) if (lp.swept and lp.sweep_t) else (int(lp.end_t) if lp.end_t else last_ts)
+            liq_pools.append({
+                "bull": bool(lp.bull),
+                "level": round(float(lp.level), 4),
+                "start_ts": st,
+                "end_ts": et if et >= st else last_ts,
+                "touches": int(lp.touches),
+                "swept": bool(lp.swept),
+                "sweep_ts": int(lp.sweep_t) if lp.sweep_t else None,
+            })
+        except Exception:
+            continue
+
     return {
         "req_id": str(req_id or ""),
         "symbol": str(code or ""),
@@ -3076,6 +3210,7 @@ def build_bars_payload(code, period, rec, name="", req_id="", max_zones=18):
         "bars": bars,
         "obs": obs[:max_zones],
         "fvgs": fvgs[:max_zones],
+        "liquidity_pools": liq_pools[:max_zones],
     }
 
 
@@ -3602,6 +3737,274 @@ class ComplianceGuard:
 _COMPLIANCE = ComplianceGuard()
 
 
+def _is_reverse_repo_code(code):
+    c = str(code or "").strip().upper().split(".")[0]
+    return c.startswith("2040") or c.startswith("2041") or c.startswith("1318")
+
+
+class StrategyProtectionGuard:
+    """Dynamic strategy-level circuit breaker (clean-room pure stdlib):
+      1. Per-symbol stop-loss cooldown (blocks re-entering the same stopped symbol)
+      2. Rolling stop-loss guard (K losing stop-losses inside window -> global buy lock)
+      3. Rolling equity max-drawdown guard (drawdown >= threshold -> global buy lock)
+    HARD INVARIANT: locks ONLY block new entries (buy); sells/exits/stop-losses ALWAYS pass."""
+
+    def __init__(self, enabled=True, symbol_sl_cooldown_sec=86400.0,
+                 sl_guard_count=3, sl_guard_window_sec=86400.0, sl_guard_lock_sec=86400.0,
+                 max_dd_pct=0.05, dd_window_sec=432000.0, dd_lock_sec=86400.0):
+        self.enabled = bool(enabled)
+        self.symbol_sl_cooldown_sec = max(0.0, float(symbol_sl_cooldown_sec))
+        self.sl_guard_count = max(0, int(sl_guard_count))
+        self.sl_guard_window_sec = max(60.0, float(sl_guard_window_sec))
+        self.sl_guard_lock_sec = max(60.0, float(sl_guard_lock_sec))
+        self.max_dd_pct = max(0.0, float(max_dd_pct))
+        self.dd_window_sec = max(300.0, float(dd_window_sec))
+        self.dd_lock_sec = max(60.0, float(dd_lock_sec))
+        self.global_lock_until = 0.0
+        self.global_lock_reason = ""
+        self.symbol_locks = {}       # SYMBOL -> unlock epoch sec
+        self.sl_events = []          # list of (ts, symbol, pnl_pct)
+        self.equity_samples = []     # list of (ts, total_asset)
+        self.rolling_drawdown_pct = 0.0
+        self.blocked_entries = 0
+        self._state_file = ""
+
+    def bind_file(self, path):
+        self._state_file = str(path or "")
+
+    def sync_limits(self, cfg):
+        if cfg is None:
+            return
+        try:
+            self.enabled = bool(cfg.p("prot_enabled", True))
+            self.symbol_sl_cooldown_sec = max(0.0, float(cfg.p("prot_symbol_sl_cooldown_sec", 86400)))
+            self.sl_guard_count = max(0, int(cfg.p("prot_sl_guard_count", 3)))
+            self.sl_guard_window_sec = max(60.0, float(cfg.p("prot_sl_guard_window_sec", 86400)))
+            self.sl_guard_lock_sec = max(60.0, float(cfg.p("prot_sl_guard_lock_sec", 86400)))
+            self.max_dd_pct = max(0.0, float(cfg.p("prot_max_dd_pct", 0.05)))
+            self.dd_window_sec = max(300.0, float(cfg.p("prot_dd_window_sec", 432000)))
+            self.dd_lock_sec = max(60.0, float(cfg.p("prot_dd_lock_sec", 86400)))
+        except Exception:
+            pass
+
+    def _prune(self, now):
+        if self.global_lock_until > 0.0 and now >= self.global_lock_until:
+            self.global_lock_until = 0.0
+            self.global_lock_reason = ""
+        expired = [k for k, v in self.symbol_locks.items() if now >= v]
+        for k in expired:
+            del self.symbol_locks[k]
+        sl_cut = now - self.sl_guard_window_sec
+        if self.sl_events:
+            self.sl_events = [e for e in self.sl_events if e[0] >= sl_cut]
+        dd_cut = now - self.dd_window_sec
+        if self.equity_samples:
+            self.equity_samples = [e for e in self.equity_samples if e[0] >= dd_cut]
+            if len(self.equity_samples) > 512:
+                self.equity_samples = self.equity_samples[-512:]
+
+    def record_stop_loss(self, code, pnl_pct=-0.01, now=None):
+        t = time.time() if now is None else float(now)
+        self._prune(t)
+        sym = str(code or "").strip().upper()
+        if sym and self.symbol_sl_cooldown_sec > 0.0:
+            self.symbol_locks[sym] = max(self.symbol_locks.get(sym, 0.0), t + self.symbol_sl_cooldown_sec)
+        if float(pnl_pct) < 0.0:
+            self.sl_events.append((t, sym, float(pnl_pct)))
+            if self.sl_guard_count > 0 and len(self.sl_events) >= self.sl_guard_count:
+                until = t + self.sl_guard_lock_sec
+                if until > self.global_lock_until:
+                    self.global_lock_until = until
+                    self.global_lock_reason = "stoploss_guard"
+        self.save()
+
+    def record_equity(self, total_asset, now=None):
+        val = float(total_asset or 0.0)
+        if not (val > 0.0 and math.isfinite(val)):
+            return
+        t = time.time() if now is None else float(now)
+        self._prune(t)
+        if (not self.equity_samples) or (t - self.equity_samples[-1][0] >= 60.0):
+            self.equity_samples.append((t, val))
+        else:
+            self.equity_samples[-1] = (t, val)
+        peak = max(v for _, v in self.equity_samples)
+        dd = max(0.0, (peak - val) / peak) if peak > 0.0 else 0.0
+        self.rolling_drawdown_pct = dd
+        if self.enabled and self.max_dd_pct > 0.0 and dd >= self.max_dd_pct:
+            until = t + self.dd_lock_sec
+            if until > self.global_lock_until:
+                self.global_lock_until = until
+                self.global_lock_reason = "max_drawdown"
+                self.save()
+
+    def allow_entry(self, code, now=None):
+        if not self.enabled:
+            return (True, "")
+        t = time.time() if now is None else float(now)
+        self._prune(t)
+        if self.global_lock_until > t:
+            self.blocked_entries += 1
+            return (False, "protection_%s" % (self.global_lock_reason or "locked"))
+        sym = str(code or "").strip().upper()
+        if sym and self.symbol_locks.get(sym, 0.0) > t:
+            self.blocked_entries += 1
+            return (False, "protection_symbol_cooldown")
+        return (True, "")
+
+    def allow_order(self, side, code, now=None):
+        """Sells / exits / stop-losses / reverse-repo are NEVER blocked by strategy protections."""
+        if str(side or "").strip().lower() != "buy":
+            return (True, "")
+        if _is_reverse_repo_code(code):
+            return (True, "")
+        return self.allow_entry(code, now=now)
+
+    def clear_locks(self):
+        self.global_lock_until = 0.0
+        self.global_lock_reason = ""
+        self.symbol_locks = {}
+        self.sl_events = []
+        self.save()
+
+    def snapshot(self, now=None):
+        t = time.time() if now is None else float(now)
+        self._prune(t)
+        return {
+            "enabled": bool(self.enabled),
+            "global_locked": bool(self.global_lock_until > t),
+            "global_lock_reason": self.global_lock_reason if self.global_lock_until > t else "",
+            "global_lock_until": int(self.global_lock_until) if self.global_lock_until > t else 0,
+            "symbol_locks": len(self.symbol_locks),
+            "recent_sl_count": len(self.sl_events),
+            "rolling_drawdown_pct": round(float(self.rolling_drawdown_pct), 4),
+            "blocked_entries": int(self.blocked_entries),
+        }
+
+    def save(self, path=None):
+        target = str(path or self._state_file or "")
+        if not target:
+            return
+        try:
+            payload = {
+                "global_lock_until": self.global_lock_until,
+                "global_lock_reason": self.global_lock_reason,
+                "symbol_locks": self.symbol_locks,
+                "sl_events": self.sl_events[-64:],
+                "equity_samples": self.equity_samples[-128:],
+                "blocked_entries": self.blocked_entries,
+            }
+            tmp = target + ".tmp"
+            with open(tmp, "w") as f:
+                f.write(json.dumps(payload))
+            os.replace(tmp, target)
+        except Exception:
+            pass
+
+    def load(self, path=None, now=None):
+        target = str(path or self._state_file or "")
+        if path:
+            self._state_file = target
+        if not target or not os.path.exists(target):
+            return False
+        try:
+            with open(target, "r") as f:
+                d = json.loads(f.read()) or {}
+            self.global_lock_until = float(d.get("global_lock_until", 0.0) or 0.0)
+            self.global_lock_reason = str(d.get("global_lock_reason", "") or "")
+            self.symbol_locks = {str(k).upper(): float(v) for k, v in (d.get("symbol_locks") or {}).items()}
+            self.sl_events = [(float(e[0]), str(e[1]), float(e[2])) for e in (d.get("sl_events") or []) if len(e) >= 3]
+            self.equity_samples = [(float(e[0]), float(e[1])) for e in (d.get("equity_samples") or []) if len(e) >= 2]
+            self.blocked_entries = int(d.get("blocked_entries", 0) or 0)
+            self._prune(time.time() if now is None else float(now))
+            return True
+        except Exception:
+            return False
+
+
+_PROTECTIONS = StrategyProtectionGuard()
+
+
+def plan_reverse_repo(available_cash, cfg, sh_yield=0.0, sz_yield=0.0, interest_days=1):
+    """Pure-function idle cash reverse repo planner (204001.SH / 131810.SZ).
+    Returns (plan_dict, '') when executable, or (None, skip_reason) otherwise.
+    Both SSE 204001.SH and SZSE 131810.SZ require 1000-RMB increments (10 bond lots @ 100 RMB)."""
+    if cfg is None or not bool(cfg.p("reverse_repo_enabled", False)):
+        return (None, "disabled")
+    avail = float(available_cash or 0.0)
+    reserve = max(0.0, float(cfg.p("reserve_cash", 0.0) or 0.0))
+    buf = max(0.0, float(cfg.p("reverse_repo_buffer", 2000.0) or 0.0))
+    usable = avail - reserve - buf
+    if usable < 1000.0:
+        return (None, "insufficient_cash")
+    units = int(usable // 1000.0)
+    amount = float(units * 1000)
+    lots = units * 10
+    sh_y = float(sh_yield or 0.0)
+    sz_y = float(sz_yield or 0.0)
+    if sh_y <= 0.0 and sz_y <= 0.0:
+        return (None, "no_yield_quote")
+    if sh_y >= sz_y:
+        code, best_yield = "204001.SH", sh_y
+    else:
+        code, best_yield = "131810.SZ", sz_y
+    min_y = max(0.0, float(cfg.p("reverse_repo_min_yield", 1.8) or 0.0))
+    days = max(1, int(interest_days or 1))
+    # Holiday multi-day interest bonus (>=3 calendar days): allow 20% lower nominal rate
+    eff_min = min_y * 0.8 if days >= 3 else min_y
+    if best_yield < eff_min:
+        return (None, "yield_below_threshold")
+    return ({
+        "code": code,
+        "yield_pct": round(best_yield, 3),
+        "amount": round(amount, 2),
+        "lots": int(lots),
+        "interest_days": days,
+        "remark": "XBY_REPO",
+    }, "")
+
+
+def _reverse_repo_tick(drv, ctx, acc, day, hhmm):
+    """Late-session idle cash reverse repo (14:55..14:59, at most once/day, opt-in only)."""
+    if BACKTEST or (not LIVE_TRADING) or _instance_stale():
+        return
+    if (not drv.cfg.running) or (not drv.cfg.authorized):
+        return
+    if not bool(drv.cfg.p("reverse_repo_enabled", False)):
+        return
+    if getattr(drv, "_repo_done_day", "") == day:
+        return
+    lo = _hhmm(drv.cfg.p("reverse_repo_start_hhmm", "14:55"), 1455)
+    hi = _hhmm(drv.cfg.p("reverse_repo_end_hhmm", "14:59"), 1459)
+    if not (lo <= hhmm <= hi):
+        return
+    sh_y = _cur_price(ctx, "204001.SH", 0.0)
+    sz_y = _cur_price(ctx, "131810.SZ", 0.0)
+    plan, reason = plan_reverse_repo(acc.get("available", 0.0), drv.cfg, sh_yield=sh_y, sz_yield=sz_y)
+    if plan is None:
+        return
+    drv._repo_done_day = day
+    f = _g("passorder")
+    accid = _acct()
+    if f is None or not accid:
+        return
+    _COMPLIANCE.sync_limits(drv.cfg)
+    ok_c, why = _COMPLIANCE.allow_order("sell", plan["code"], plan["yield_pct"], plan["lots"])
+    if not ok_c:
+        _log("reverse_repo BLOCKED (%s)" % why, plan)
+        return
+    try:
+        # Reverse repo lending in QMT uses opType=24 (sell bond) with remark XBY_REPO
+        rv = f(24, 1101, accid, plan["code"], 14, float(plan["yield_pct"]), int(plan["lots"]), "XBY_REPO", 1, ctx)
+        if _passorder_rv_ok(rv):
+            _COMPLIANCE.record_order()
+            _log("reverse_repo SUBMITTED", plan)
+        else:
+            _log("reverse_repo REJECTED", {"plan": plan, "ret": repr(rv)})
+    except Exception as e:
+        _log("reverse_repo ERROR", repr(e))
+
+
 def compute_chase_step(price, cfg=None):
     """Adaptive price step for chase orders: default 0.2% of price (min 0.01 RMB),
     avoiding fixed 0.10 RMB over-jumping the 2% cage on low-priced stocks."""
@@ -3701,7 +4104,13 @@ def place_order(ctx, accid, side, code, ref_price, volume, cfg=None, full_close=
             _log("passorder RET", {"op": op, "code": code, "vol": vol,
                  "acct": accid, "qt": 2, "ret": repr(rv)})
         return [{"ref": ref, "qty": vol, "price": float(ref_price), "ok": ok}]
-    # ---- LIVE: compliance guard + board-aware slicing + return-code check ----
+    # ---- LIVE: protection guard + compliance guard + board-aware slicing + return-code check ----
+    _PROTECTIONS.sync_limits(cfg)
+    p_ok, p_reason = _PROTECTIONS.allow_order(side, code)
+    if not p_ok:
+        _log("order BLOCKED (%s) %s %s" % (p_reason, side, code), {"vol": volume})
+        return [{"ref": "", "qty": int(volume), "price": float(ref_price), "ok": False,
+                 "order_sysid": "", "blocked": p_reason}]
     _COMPLIANCE.sync_limits(cfg)
     slice_amt = float(cfg.p("slice_amount", 200000)) if cfg else 200000.0
     max_ord = int(cfg.p("max_orders_per_sec", 150)) if cfg else 150
@@ -3900,6 +4309,12 @@ def _place_limit(ctx, accid, side, code, price, qty, cfg, full_close=False, is_c
     if _instance_stale():
         _log("limit BLOCKED (stale instance) %s %s" % (side, code), {"qty": qty})
         return (None, price, False)
+    if not is_chase_requote:
+        _PROTECTIONS.sync_limits(cfg)
+        p_ok, p_reason = _PROTECTIONS.allow_order(side, code)
+        if not p_ok:
+            _log("limit BLOCKED (%s) %s %s" % (p_reason, side, code), {"qty": qty, "px": price})
+            return (None, price, False)
     _COMPLIANCE.sync_limits(cfg)
     allowed, block_reason = _COMPLIANCE.allow_order(
         side, code, price, qty, is_chase_requote=is_chase_requote)
@@ -5529,7 +5944,8 @@ class Driver:
             "pnl_day": 0.0, "pnl_total": 0.0,
             "last_bar_time": snap.get("bar_time", 0),
             "rtt_ms": self.comm.last_rtt_ms,
-            "compliance": _COMPLIANCE.snapshot()})
+            "compliance": _COMPLIANCE.snapshot(),
+            "protections": _PROTECTIONS.snapshot()})
         if data is None:
             return
         # server may have bumped config -> refresh
@@ -6017,6 +6433,11 @@ def init(ContextInfo):
             _load_plans(drv)      # 220: restore active plan tasks (survive restart)
         except Exception as e:
             _log("load_plans ERROR", repr(e))
+        try:
+            _PROTECTIONS.bind_file(_state_path(PROTECTIONS_STATE_FILE))
+            _PROTECTIONS.load()
+        except Exception as e:
+            _log("load_protections ERROR", repr(e))
     # Account binding. BACKTEST: bind the virtual testS account (needed so the
     # backtest trade fns fill). LIVE: the panel already bound the account (account/
     # accountType globals) -> do NOT call set_account (matches MA-cross; calling it
@@ -6521,6 +6942,12 @@ def handlebar(ContextInfo):
         _shooting_star_tick(drv, ContextInfo)
     except Exception as e:
         _log("shooting_star(handlebar) ERROR", repr(e))
+    # tail-end idle cash reverse repo (14:55..14:59, opt-in via reverse_repo_enabled)
+    try:
+        _hhmm_now = int(time.strftime("%H%M"))
+        _reverse_repo_tick(drv, ContextInfo, acc, day, _hhmm_now)
+    except Exception as e:
+        _log("reverse_repo(handlebar) ERROR", repr(e))
     # pre-market auction driver (09:15 guaranteed batch / 09:24 priced / 09:30 settle)
     try:
         _premarket_tick(drv, ContextInfo)
@@ -6569,6 +6996,11 @@ def handlebar(ContextInfo):
     # ---- heartbeat (throttled) ----
     if now - drv.last_hb >= HEARTBEAT_SEC:
         drv.last_hb = now
+        try:
+            _PROTECTIONS.sync_limits(drv.cfg)
+            _PROTECTIONS.record_equity(acc.get("total_asset", 0.0), now=now)
+        except Exception:
+            pass
         snap = {"scanned": 0, "hits": 0, "positions": len(positions),
                 "total_asset": acc.get("total_asset", 0.0),
                 "available": acc.get("available", 0.0), "bar_time": bar_time}

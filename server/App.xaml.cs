@@ -48,6 +48,10 @@ public partial class App : Application
             builder.Services.AddSingleton<LoginThrottle>();
             builder.Services.AddSingleton<ClientSecretStore>();
             builder.Services.AddSingleton<RiskComplianceTracker>();
+            builder.Services.AddSingleton<TradingCalendarService>();
+            builder.Services.AddSingleton<AnnouncementRiskService>();
+            builder.Services.AddSingleton<PickOutcomeEvaluator>();
+            builder.Services.AddSingleton<MarketSentimentService>();
             builder.Services.AddSingleton<UserRepository>();
             builder.Services.AddSingleton<ClientRepository>();
             builder.Services.AddSingleton<CommandRepository>();

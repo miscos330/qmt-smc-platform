@@ -72,6 +72,8 @@ public sealed class HeartbeatRequest
     [JsonPropertyName("rtt_ms")] public long RttMs { get; set; }
     /// <summary>可选：客户端上报的 2025-07-07 程序化交易合规计数快照。</summary>
     [JsonPropertyName("compliance")] public ComplianceReport? Compliance { get; set; }
+    /// <summary>可选：客户端上报的动态策略熔断保护状态（连亏/回撤锁仓）。</summary>
+    [JsonPropertyName("protections")] public ProtectionReport? Protections { get; set; }
 }
 
 public sealed class ComplianceReport
@@ -81,6 +83,18 @@ public sealed class ComplianceReport
     [JsonPropertyName("peak_per_sec")] public int PeakPerSec { get; set; }
     [JsonPropertyName("blocked_today")] public int BlockedToday { get; set; }
     [JsonPropertyName("kill_switched")] public bool KillSwitched { get; set; }
+}
+
+public sealed class ProtectionReport
+{
+    [JsonPropertyName("enabled")] public bool Enabled { get; set; }
+    [JsonPropertyName("global_locked")] public bool GlobalLocked { get; set; }
+    [JsonPropertyName("global_lock_reason")] public string GlobalLockReason { get; set; } = "";
+    [JsonPropertyName("global_lock_until")] public long GlobalLockUntil { get; set; }
+    [JsonPropertyName("symbol_locks")] public int SymbolLocks { get; set; }
+    [JsonPropertyName("recent_sl_count")] public int RecentSlCount { get; set; }
+    [JsonPropertyName("rolling_drawdown_pct")] public double RollingDrawdownPct { get; set; }
+    [JsonPropertyName("blocked_entries")] public int BlockedEntries { get; set; }
 }
 
 public sealed class HeartbeatResponse

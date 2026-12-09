@@ -672,6 +672,208 @@ public sealed class DeepSeekService
         return outp;
     }
 
+    /// <summary>结构化多视角投研评估契约（上下文注入 + 代码级风险护栏封顶）。</summary>
+    public sealed record StructuredStockEvaluation(
+        string Code,
+        double Score,
+        double RawScore,
+        double Confidence,
+        string Sector,
+        string BullThesis,
+        List<string> BearRisks,
+        string InvalidationRule,
+        bool GuardrailApplied,
+        List<string> GuardrailNotes,
+        List<string> RiskFlags,
+        bool ParsedFromJson);
+
+    /// <summary>构造上下文注入式结构化评分提示词：将真实近 20 日量价统计与公告排雷事实注入上下文，
+    /// 要求模型以多视角（多头论据 / 空头风险 / 失效条件）输出严格 JSON，消除纯记忆幻觉。</summary>
+    public static string BuildContextGroundedScorePrompt(
+        string code,
+        string? name,
+        IReadOnlyList<XbyFund.Core.Contracts.OhlcvBarDto>? recentBars,
+        AnnouncementRiskService.RiskAssessment? risk,
+        string? sectorHint = null)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"你是严谨的 A 股量化投研委员会（基本面 + 量化量价 + 风险控制三视角），请仅基于下方提供的客观事实对标的 {code} {name ?? ""} 做买入等级评估。");
+        if (!string.IsNullOrWhiteSpace(sectorHint))
+            sb.AppendLine($"- 参考行业/板块：{sectorHint}");
+
+        if (recentBars is { Count: >= 2 })
+        {
+            var ordered = recentBars.OrderBy(b => b.Timestamp).TakeLast(20).ToList();
+            double firstC = ordered[0].Close;
+            double lastC = ordered[^1].Close;
+            double ret20 = firstC > 0 ? (lastC - firstC) / firstC * 100.0 : 0.0;
+            double hi20 = ordered.Max(b => b.High);
+            double lo20 = ordered.Min(b => b.Low);
+            double avgVol = ordered.Average(b => b.Volume);
+            double volRatio = avgVol > 0 ? ordered[^1].Volume / avgVol : 0.0;
+            sb.AppendLine($"- 近 {ordered.Count} 根 K 线客观摘要：最新收盘={lastC:F2}，区间涨跌幅={ret20:+0.00;-0.00}%，区间高低=[{lo20:F2}, {hi20:F2}]，末根量比={volRatio:F2}x。");
+        }
+        else
+        {
+            sb.AppendLine("- K 线数据：缺失（请降低 confidence 并审慎打分）。");
+        }
+
+        if (risk is not null)
+        {
+            var flagStr = risk.Flags.Count > 0 ? string.Join(", ", risk.Flags) : "无红线命中";
+            sb.AppendLine($"- 公告排雷引擎结果（质量={risk.DataQuality}）：风险等级={risk.RiskLevel}，风险分={risk.RiskPoints}/100，标签=[{flagStr}]。");
+            foreach (var t in risk.MatchedTitles.Take(5))
+                sb.AppendLine($"  * 命中公告：{t}");
+        }
+
+        sb.AppendLine("请只输出一个严格 JSON 对象（禁止输出多余说明），字段定义如下：");
+        sb.AppendLine("""{"score": 0到10数值, "confidence": 0到1数值, "sector": "所属行业", "bull_thesis": "核心多头逻辑", "bear_risks": ["风险1", "风险2"], "invalidation_rule": "明确的止损或逻辑证伪条件"}""");
+        return sb.ToString();
+    }
+
+    /// <summary>纯函数解析结构化 JSON 输出并施加确定性代码级护栏：
+    /// 若 AnnouncementRiskService 命中高风险红线，无论大模型给出多少分，强制封顶 <= risk.MaxAllowedAiScore。</summary>
+    public static StructuredStockEvaluation ParseAndGuardStructuredEvaluation(
+        string code,
+        string rawContent,
+        AnnouncementRiskService.RiskAssessment? risk = null)
+    {
+        double rawScore = 0.0;
+        double confidence = 0.5;
+        string sector = "";
+        string bull = "";
+        var bears = new List<string>();
+        string invalidation = "";
+        bool parsedJson = false;
+
+        var jsonText = ExtractFirstJsonObject(rawContent);
+        if (!string.IsNullOrEmpty(jsonText))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(jsonText);
+                var root = doc.RootElement;
+                if (root.ValueKind == JsonValueKind.Object)
+                {
+                    parsedJson = true;
+                    if (root.TryGetProperty("score", out var sEl) && sEl.TryGetDouble(out var sc) && double.IsFinite(sc))
+                        rawScore = sc;
+                    if (root.TryGetProperty("confidence", out var cEl) && cEl.TryGetDouble(out var cf) && double.IsFinite(cf))
+                        confidence = cf;
+                    if (root.TryGetProperty("sector", out var secEl) && secEl.ValueKind == JsonValueKind.String)
+                        sector = secEl.GetString()?.Trim() ?? "";
+                    if (root.TryGetProperty("bull_thesis", out var bEl) && bEl.ValueKind == JsonValueKind.String)
+                        bull = bEl.GetString()?.Trim() ?? "";
+                    if (root.TryGetProperty("invalidation_rule", out var invEl) && invEl.ValueKind == JsonValueKind.String)
+                        invalidation = invEl.GetString()?.Trim() ?? "";
+                    if (root.TryGetProperty("bear_risks", out var brEl) && brEl.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var item in brEl.EnumerateArray())
+                        {
+                            var txt = item.GetString()?.Trim();
+                            if (!string.IsNullOrWhiteSpace(txt)) bears.Add(txt);
+                        }
+                    }
+                }
+            }
+            catch { parsedJson = false; }
+        }
+
+        if (!parsedJson)
+        {
+            var (has, sc) = ExtractScore(rawContent);
+            if (has) rawScore = sc;
+            confidence = 0.25;
+        }
+
+        rawScore = Math.Round(Math.Clamp(rawScore, 0.0, 10.0), 2);
+        confidence = Math.Round(Math.Clamp(confidence, 0.0, 1.0), 3);
+
+        double finalScore = rawScore;
+        bool guarded = false;
+        var guardNotes = new List<string>();
+        var riskFlags = risk is not null ? new List<string>(risk.Flags) : new List<string>();
+
+        if (risk is not null && finalScore > risk.MaxAllowedAiScore)
+        {
+            finalScore = risk.MaxAllowedAiScore;
+            guarded = true;
+            guardNotes.Add($"announcement_risk_cap:{risk.RiskLevel}(max={risk.MaxAllowedAiScore:F1})");
+        }
+        if (string.IsNullOrWhiteSpace(invalidation) && finalScore > 6.0)
+        {
+            finalScore = Math.Min(finalScore, 6.0);
+            guarded = true;
+            guardNotes.Add("missing_invalidation_rule_cap(max=6.0)");
+        }
+
+        return new StructuredStockEvaluation(
+            NormalizeCode(code) ?? code,
+            Math.Round(finalScore, 2),
+            rawScore,
+            confidence,
+            sector,
+            bull,
+            bears,
+            invalidation,
+            guarded,
+            guardNotes,
+            riskFlags,
+            parsedJson);
+    }
+
+    private static string? ExtractFirstJsonObject(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        int start = text.IndexOf('{');
+        if (start < 0) return null;
+        int depth = 0;
+        bool inStr = false;
+        bool esc = false;
+        for (int i = start; i < text.Length; i++)
+        {
+            char ch = text[i];
+            if (inStr)
+            {
+                if (esc) { esc = false; continue; }
+                if (ch == '\\') { esc = true; continue; }
+                if (ch == '"') inStr = false;
+                continue;
+            }
+            if (ch == '"') inStr = true;
+            else if (ch == '{') depth++;
+            else if (ch == '}')
+            {
+                depth--;
+                if (depth == 0) return text[start..(i + 1)];
+            }
+        }
+        return null;
+    }
+
+    /// <summary>执行上下文注入式结构化打分 + 公告排雷代码级护栏。</summary>
+    public async Task<(bool Ok, StructuredStockEvaluation? Eval, string? Msg, string Model, string Raw)> ScoreGroundedAsync(
+        string code,
+        string? name,
+        IReadOnlyList<XbyFund.Core.Contracts.OhlcvBarDto>? recentBars,
+        AnnouncementRiskService.RiskAssessment? risk,
+        string? sectorHint = null)
+    {
+        var prompt = BuildContextGroundedScorePrompt(code, name, recentBars, risk, sectorHint);
+        var (ok, content, model, msg) = await ChatAsync(prompt);
+        if (!ok)
+        {
+            Record("结构化打分", code, false, model, msg ?? "失败", content);
+            return (false, null, msg, model, content);
+        }
+        var eval = ParseAndGuardStructuredEvaluation(code, content, risk);
+        var sum = eval.GuardrailApplied
+            ? $"评分 {eval.Score:F1}（原 {eval.RawScore:F1}，护栏触发：{string.Join(",", eval.GuardrailNotes)}）"
+            : $"评分 {eval.Score:F1}（置信度 {eval.Confidence:P0}）";
+        Record("结构化打分", code, true, model, sum, content);
+        return (true, eval, null, model, content);
+    }
+
     private static void MergeExtra(Dictionary<string, object?> body, string extraJson)
     {
         if (string.IsNullOrWhiteSpace(extraJson)) return;

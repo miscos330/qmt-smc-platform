@@ -78,6 +78,28 @@ TOOLS = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "qmt_get_pick_outcomes",
+        "description": "Get post-selection T+5/T+10/T+20 track-record outcomes and AI-vs-rule cohort attribution (next_open excluding limit-up). Admin only, read-only.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "qmt_get_market_sentiment",
+        "description": "Get A-share short-term market sentiment snapshots (limit-up/down counts, broken-board rate, max consecutive boards, yesterday limit-up premium, regime). Admin only, read-only.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "days": {"type": "integer", "minimum": 1, "maximum": 180, "default": 30},
+            },
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -162,9 +184,16 @@ def dispatch_tool(client: QmtReadOnlyClient, name: str, args: dict):
             "latest_bars": bars[-10:],
             "active_obs": [o for o in (raw.get("obs") or []) if o.get("active")],
             "active_fvgs": [f for f in (raw.get("fvgs") or []) if f.get("active")],
+            "liquidity_pools": (raw.get("liquidity_pools") or [])[-10:],
             "recent_structures": (raw.get("structures") or [])[-10:],
             "latest_atr": (raw.get("atr") or [])[-1] if raw.get("atr") else None,
         }
+    if name == "qmt_get_pick_outcomes":
+        limit = max(1, min(500, int(args.get("limit", 100))))
+        return client.get_json("api/web/picks/outcomes", {"limit": limit})
+    if name == "qmt_get_market_sentiment":
+        days = max(1, min(180, int(args.get("days", 30))))
+        return client.get_json("api/web/market/sentiment", {"days": days})
     raise KeyError(f"Unknown or forbidden tool: {name}")
 
 

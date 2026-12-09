@@ -32,10 +32,12 @@ class ReadOnlyMcpServerTests(unittest.TestCase):
         listed = self.mcp.handle_rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, dummy)
         tools = listed["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(names), 6)
+        self.assertEqual(len(names), 8)
         self.assertIn("qmt_get_fleet_summary", names)
         self.assertIn("qmt_get_compliance", names)
         self.assertIn("qmt_get_market_bars", names)
+        self.assertIn("qmt_get_pick_outcomes", names)
+        self.assertIn("qmt_get_market_sentiment", names)
 
         # Guarantee zero mutating / order-placement / kill-switch tools are exposed
         forbidden_tokens = ("place", "order", "cancel", "kill", "delete", "write", "update", "resume", "buy", "sell")
@@ -127,6 +129,43 @@ class OfflineBacktestCliTests(unittest.TestCase):
             ms, day = self.bt.parse_timestamp(raw)
             self.assertGreater(ms, 0)
             self.assertEqual(day, expected_day)
+
+    def test_price_limit_lockouts_portfolio_walk_forward_and_lookahead(self):
+        # Board limit ratios
+        self.assertEqual(self.bt.price_limit_pct("600519.SH"), 0.10)
+        self.assertEqual(self.bt.price_limit_pct("688981.SH"), 0.20)
+        self.assertEqual(self.bt.price_limit_pct("300750.SZ"), 0.20)
+        self.assertEqual(self.bt.price_limit_pct("920001.BJ"), 0.30)
+        self.assertEqual(self.bt.price_limit_pct("600519.SH", is_st=True), 0.05)
+
+        # Locked one-tick limit-up & limit-down detection
+        self.assertTrue(self.bt.is_limit_up_locked({"open": 11.0, "high": 11.0, "low": 11.0, "close": 11.0}, 10.0, 0.10))
+        self.assertFalse(self.bt.is_limit_up_locked({"open": 10.5, "high": 11.0, "low": 10.4, "close": 11.0}, 10.0, 0.10))
+        self.assertTrue(self.bt.is_limit_down_locked({"open": 9.0, "high": 9.0, "low": 9.0, "close": 9.0}, 10.0, 0.10))
+
+        # Multi-symbol portfolio backtest respects max_positions
+        bars_a = self._make_bars(130)
+        bars_b = [dict(b, open=b["open"] * 0.8, high=b["high"] * 0.8, low=b["low"] * 0.8, close=b["close"] * 0.8) for b in bars_a]
+        port = self.bt.run_portfolio_backtest(
+            {"600519.SH": bars_a, "000333.SZ": bars_b},
+            initial_capital=1_000_000.0,
+            max_positions=1,
+            mod=self.client_mod,
+        )
+        self.assertEqual(port["max_positions"], 1)
+        self.assertLessEqual(len(port["open_positions"]), 1)
+        self.assertTrue(math.isfinite(port["final_nav"]))
+
+        # Walk-forward produces chained OOS windows
+        wf = self.bt.run_walk_forward(bars_a, "600519.SH", train_bars=50, test_bars=30, atr_grid=(1.5, 2.0), mod=self.client_mod)
+        self.assertGreaterEqual(wf["windows_count"], 2)
+        self.assertTrue(math.isfinite(wf["oos_chained_final_nav"]))
+
+        # Look-ahead bias detector confirms zero leakage
+        la_mod = _load_mod("lookahead_check", "tools/lookahead_check.py")
+        la = la_mod.check_lookahead(bars_a, symbol="600519.SH", max_checkpoints=25, mod=self.client_mod)
+        self.assertFalse(la["has_lookahead_bias"], f"Lookahead bias detected: {la['mismatches']}")
+        self.assertGreater(la["checkpoints_tested"], 5)
 
 
 if __name__ == "__main__":

@@ -12,13 +12,20 @@ using XbyFund.Data.Repositories;
 namespace XbyFund.Data.Services;
 
 /// <summary>
-/// 双源 K 线与 SMC/ICT 结构服务：
-/// 1. 主源：向在线 QMT 客户端下发 fetch_bars 指令，直接取实盘同源 md_ex K 线与 Python IctOB/IctFVG/BOS 结构；
-/// 2. 兜底源：客户端离线或超时时，若 EnablePublicMarketFallback=true，回退东财公开复权 K 线并用 SmcStructureAnalyzer 标注；
-/// 3. 绝不伪造行情：双源均不可用时诚实返回 source="unavailable" 与空数组。
+/// 多源高可用 K 线与 SMC/ICT 结构服务：
+/// 1. 主源：向在线 QMT 客户端下发 fetch_bars 指令，直接取实盘同源 md_ex K 线与 Python IctOB/IctFVG/Liquidity/BOS 结构；
+/// 2. 兜底降级链：客户端离线或超时时，若 EnablePublicMarketFallback=true，按 东方财富 → 腾讯 → 新浪 顺序自动降级，
+///    每源带连续失败熔断冷却（3 次连续失败冷却 120s），并透传 source 与 quality_status 便于审计；
+/// 3. 绝不伪造行情：全部源不可用时诚实返回 source="unavailable" 与空数组。
 /// </summary>
 public sealed class MarketBarsService
 {
+    private sealed class ProviderBreaker
+    {
+        public int FailStreak;
+        public long OpenUntilMs;
+    }
+
     private static readonly HttpClient PublicHttp = CreateHttpClient();
     private static readonly HashSet<string> AllowedPeriods = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -32,6 +39,27 @@ public sealed class MarketBarsService
     private readonly CommandRepository _commands;
     private readonly ServerOptions _opt;
     private readonly ConcurrentDictionary<string, TaskCompletionSource<ClientBarsReport>> _pending = new();
+    private readonly ConcurrentDictionary<string, ProviderBreaker> _breakers = new(StringComparer.OrdinalIgnoreCase);
+
+    private bool IsCircuitOpen(string provider, long nowMs)
+        => _breakers.TryGetValue(provider, out var b) && nowMs < Interlocked.Read(ref b.OpenUntilMs);
+
+    private void RecordProviderSuccess(string provider)
+    {
+        var b = _breakers.GetOrAdd(provider, _ => new ProviderBreaker());
+        Interlocked.Exchange(ref b.FailStreak, 0);
+        Interlocked.Exchange(ref b.OpenUntilMs, 0);
+    }
+
+    private void RecordProviderFailure(string provider, long nowMs)
+    {
+        var b = _breakers.GetOrAdd(provider, _ => new ProviderBreaker());
+        if (Interlocked.Increment(ref b.FailStreak) >= 3)
+        {
+            Interlocked.Exchange(ref b.OpenUntilMs, nowMs + 120_000L);
+            Interlocked.Exchange(ref b.FailStreak, 0);
+        }
+    }
 
     public MarketBarsService(IMemoryCache cache, ReadRepository read, CommandRepository commands, IOptions<ServerOptions> opt)
     {
@@ -114,22 +142,63 @@ public sealed class MarketBarsService
         }
         qmtErr = qmtResult.Error;
 
-        // 2. 兜底公开行情（可通过 XbyFund:EnablePublicMarketFallback=false 关闭）
+        // 2. 兜底多源公开行情降级链：东财 -> 腾讯(日线) -> 新浪(分钟/日线)
         if (_opt.EnablePublicMarketFallback)
         {
-            var pub = await TryFetchFromEastmoneyAsync(symbol, period, count, nowMs, ct);
-            if (pub.Payload is not null)
+            var errors = new List<string>();
+            if (!IsCircuitOpen("eastmoney", nowMs))
             {
-                if (!string.IsNullOrEmpty(qmtErr))
-                    pub.Payload.Msg = $"QMT 源未就绪（{qmtErr}），已回退公开复权行情";
-                CachePayload(cacheKey, period, pub.Payload);
-                return pub.Payload;
+                var pub = await TryFetchFromEastmoneyAsync(symbol, period, count, nowMs, ct);
+                if (pub.Payload is not null)
+                {
+                    RecordProviderSuccess("eastmoney");
+                    pub.Payload.QualityStatus = "ok";
+                    if (!string.IsNullOrEmpty(qmtErr))
+                        pub.Payload.Msg = $"QMT 源未就绪（{qmtErr}），已回退东财公开复权行情";
+                    CachePayload(cacheKey, period, pub.Payload);
+                    return pub.Payload;
+                }
+                RecordProviderFailure("eastmoney", nowMs);
+                errors.Add($"东财:{pub.Error ?? "失败"}");
             }
+            else errors.Add("东财:熔断冷却中");
+
+            if (period == "1d" && !IsCircuitOpen("tencent", nowMs))
+            {
+                var tq = await TryFetchFromTencentDailyAsync(symbol, count, ct);
+                if (tq.Payload is not null)
+                {
+                    RecordProviderSuccess("tencent");
+                    tq.Payload.QualityStatus = "fallback";
+                    tq.Payload.Msg = $"主源不可用，已自动降级至腾讯公开前复权日线";
+                    CachePayload(cacheKey, period, tq.Payload);
+                    return tq.Payload;
+                }
+                RecordProviderFailure("tencent", nowMs);
+                errors.Add($"腾讯:{tq.Error ?? "失败"}");
+            }
+
+            if (period is "1d" or "60m" or "15m" && !IsCircuitOpen("sina", nowMs))
+            {
+                var sn = await TryFetchFromSinaAsync(symbol, period, count, ct);
+                if (sn.Payload is not null)
+                {
+                    RecordProviderSuccess("sina");
+                    sn.Payload.QualityStatus = "fallback";
+                    sn.Payload.Msg = $"主源不可用，已自动降级至新浪公开 K 线";
+                    CachePayload(cacheKey, period, sn.Payload);
+                    return sn.Payload;
+                }
+                RecordProviderFailure("sina", nowMs);
+                errors.Add($"新浪:{sn.Error ?? "失败"}");
+            }
+
             return new MarketBarsPayload
             {
                 Ok = true, Symbol = symbol, Period = period, Source = "unavailable",
+                QualityStatus = "unavailable",
                 FetchedAt = nowMs,
-                Msg = $"暂无可用行情（QMT：{qmtErr ?? "无在线客户端"}；公开源：{pub.Error ?? "请求失败"}）"
+                Msg = $"暂无可用行情（QMT：{qmtErr ?? "无在线客户端"}；公开降级链：{string.Join(" / ", errors)}）"
             };
         }
 
@@ -210,6 +279,7 @@ public sealed class MarketBarsService
                     Structures = rep.Structures is { Count: > 0 } ? rep.Structures : computed.Structures,
                     Obs = rep.Obs is { Count: > 0 } ? rep.Obs : computed.Obs,
                     Fvgs = rep.Fvgs is { Count: > 0 } ? rep.Fvgs : computed.Fvgs,
+                    LiquidityPools = rep.LiquidityPools is { Count: > 0 } ? rep.LiquidityPools : (computed.LiquidityPools ?? new()),
                     Atr = computed.Atr
                 }, null);
             }
@@ -286,6 +356,7 @@ public sealed class MarketBarsService
                 Structures = analyzed.Structures,
                 Obs = analyzed.Obs,
                 Fvgs = analyzed.Fvgs,
+                LiquidityPools = analyzed.LiquidityPools ?? new(),
                 Atr = analyzed.Atr
             }, null);
         }
@@ -310,6 +381,119 @@ public sealed class MarketBarsService
             if (!double.TryParse(cols[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var h)) continue;
             if (!double.TryParse(cols[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var l)) continue;
             if (!double.TryParse(cols[5], NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) continue;
+            if (o <= 0 || h <= 0 || l <= 0 || c <= 0) continue;
+            list.Add(new OhlcvBarDto { Timestamp = ts, Open = o, High = h, Low = l, Close = c, Volume = Math.Max(0, v) });
+        }
+        return list;
+    }
+
+    private static string ToPrefixCode(string symbol)
+    {
+        var parts = symbol.Split('.');
+        if (parts.Length != 2) return "";
+        var pfx = parts[1].ToUpperInvariant() switch { "SH" => "sh", "SZ" => "sz", "BJ" => "bj", _ => "sz" };
+        return pfx + parts[0];
+    }
+
+    private static async Task<(MarketBarsPayload? Payload, string? Error)> TryFetchFromTencentDailyAsync(
+        string symbol, int count, CancellationToken ct)
+    {
+        try
+        {
+            var pcode = ToPrefixCode(symbol);
+            if (string.IsNullOrEmpty(pcode)) return (null, "代码格式无效");
+            var url = $"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={pcode},day,,,{count},qfq";
+            using var resp = await PublicHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!resp.IsSuccessStatusCode) return (null, $"HTTP {(int)resp.StatusCode}");
+            var bytes = await ReadBoundedAsync(resp.Content, 2 * 1024 * 1024, ct);
+            var bars = ParseTencentDailyKlines(bytes, pcode);
+            if (bars.Count == 0) return (null, "腾讯K线为空");
+            var analyzed = SmcStructureAnalyzer.Analyze(bars);
+            return (new MarketBarsPayload
+            {
+                Ok = true, Symbol = symbol, Name = "", Period = "1d",
+                Source = "public_tencent", QualityStatus = "fallback",
+                FetchedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                Bars = bars, Structures = analyzed.Structures, Obs = analyzed.Obs,
+                Fvgs = analyzed.Fvgs, LiquidityPools = analyzed.LiquidityPools ?? new(), Atr = analyzed.Atr
+            }, null);
+        }
+        catch (Exception ex) { return (null, ex.Message); }
+    }
+
+    internal static List<OhlcvBarDto> ParseTencentDailyKlines(byte[] jsonBytes, string prefixCode)
+    {
+        var list = new List<OhlcvBarDto>();
+        using var doc = JsonDocument.Parse(jsonBytes);
+        if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object) return list;
+        if (!data.TryGetProperty(prefixCode, out var node) || node.ValueKind != JsonValueKind.Object) return list;
+        JsonElement arr;
+        if (!node.TryGetProperty("qfqday", out arr) && !node.TryGetProperty("day", out arr)) return list;
+        if (arr.ValueKind != JsonValueKind.Array) return list;
+        foreach (var row in arr.EnumerateArray())
+        {
+            if (row.ValueKind != JsonValueKind.Array || row.GetArrayLength() < 6) continue;
+            var dayStr = row[0].GetString() ?? "";
+            if (!TryParseChinaTimestamp(dayStr, out var ts)) continue;
+            if (!double.TryParse(row[1].GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var o)) continue;
+            if (!double.TryParse(row[2].GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var c)) continue;
+            if (!double.TryParse(row[3].GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var h)) continue;
+            if (!double.TryParse(row[4].GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var l)) continue;
+            if (!double.TryParse(row[5].GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) continue;
+            if (o <= 0 || h <= 0 || l <= 0 || c <= 0) continue;
+            list.Add(new OhlcvBarDto { Timestamp = ts, Open = o, High = h, Low = l, Close = c, Volume = Math.Max(0, v) });
+        }
+        return list;
+    }
+
+    private static async Task<(MarketBarsPayload? Payload, string? Error)> TryFetchFromSinaAsync(
+        string symbol, string period, int count, CancellationToken ct)
+    {
+        try
+        {
+            var pcode = ToPrefixCode(symbol);
+            if (string.IsNullOrEmpty(pcode)) return (null, "代码格式无效");
+            var scale = period switch { "15m" => "15", "60m" => "60", _ => "240" };
+            var url = $"https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol={pcode}&scale={scale}&ma=no&datalen={count}";
+            using var resp = await PublicHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!resp.IsSuccessStatusCode) return (null, $"HTTP {(int)resp.StatusCode}");
+            var bytes = await ReadBoundedAsync(resp.Content, 2 * 1024 * 1024, ct);
+            var bars = ParseSinaKlines(bytes);
+            if (bars.Count == 0) return (null, "新浪K线为空");
+            var analyzed = SmcStructureAnalyzer.Analyze(bars);
+            return (new MarketBarsPayload
+            {
+                Ok = true, Symbol = symbol, Name = "", Period = period,
+                Source = "public_sina", QualityStatus = "fallback",
+                FetchedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                Bars = bars, Structures = analyzed.Structures, Obs = analyzed.Obs,
+                Fvgs = analyzed.Fvgs, LiquidityPools = analyzed.LiquidityPools ?? new(), Atr = analyzed.Atr
+            }, null);
+        }
+        catch (Exception ex) { return (null, ex.Message); }
+    }
+
+    internal static List<OhlcvBarDto> ParseSinaKlines(byte[] jsonBytes)
+    {
+        var list = new List<OhlcvBarDto>();
+        using var doc = JsonDocument.Parse(jsonBytes);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array) return list;
+        foreach (var item in doc.RootElement.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            var dayStr = item.TryGetProperty("day", out var dEl) ? dEl.GetString() ?? "" : "";
+            if (!TryParseChinaTimestamp(dayStr, out var ts)) continue;
+            static bool TryNum(JsonElement obj, string key, out double val)
+            {
+                val = 0;
+                if (!obj.TryGetProperty(key, out var e)) return false;
+                if (e.ValueKind == JsonValueKind.Number) return e.TryGetDouble(out val);
+                return e.ValueKind == JsonValueKind.String &&
+                       double.TryParse(e.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out val);
+            }
+            if (!TryNum(item, "open", out var o) || !TryNum(item, "high", out var h) ||
+                !TryNum(item, "low", out var l) || !TryNum(item, "close", out var c)) continue;
+            TryNum(item, "volume", out var v);
             if (o <= 0 || h <= 0 || l <= 0 || c <= 0) continue;
             list.Add(new OhlcvBarDto { Timestamp = ts, Open = o, High = h, Low = l, Close = c, Volume = Math.Max(0, v) });
         }

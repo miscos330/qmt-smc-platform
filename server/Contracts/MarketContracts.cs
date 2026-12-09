@@ -32,6 +32,19 @@ public sealed class ZoneBoxDto
     [JsonPropertyName("end_ts")] public long EndTs { get; set; }
     [JsonPropertyName("active")] public bool Active { get; set; } = true;
     [JsonPropertyName("breaker")] public bool Breaker { get; set; }
+    [JsonPropertyName("vol_ratio")] public double? VolumeRatio { get; set; }
+    [JsonPropertyName("strength")] public double? Strength { get; set; }
+}
+
+public sealed class LiquidityPoolDto
+{
+    [JsonPropertyName("bull")] public bool Bull { get; set; }      // true=EQL (sell-side liquidity below), false=EQH (buy-side liquidity above)
+    [JsonPropertyName("level")] public double Level { get; set; }
+    [JsonPropertyName("start_ts")] public long StartTs { get; set; }
+    [JsonPropertyName("end_ts")] public long EndTs { get; set; }
+    [JsonPropertyName("touches")] public int Touches { get; set; }
+    [JsonPropertyName("swept")] public bool Swept { get; set; }
+    [JsonPropertyName("sweep_ts")] public long? SweepTs { get; set; }
 }
 
 public sealed class AtrPointDto
@@ -51,6 +64,7 @@ public sealed class ClientBarsReport
     [JsonPropertyName("structures")] public List<StructureLineDto>? Structures { get; set; }
     [JsonPropertyName("obs")] public List<ZoneBoxDto>? Obs { get; set; }
     [JsonPropertyName("fvgs")] public List<ZoneBoxDto>? Fvgs { get; set; }
+    [JsonPropertyName("liquidity_pools")] public List<LiquidityPoolDto>? LiquidityPools { get; set; }
     [JsonPropertyName("error")] public string? Error { get; set; }
 }
 
@@ -62,11 +76,13 @@ public sealed class MarketBarsPayload
     [JsonPropertyName("period")] public string Period { get; set; } = "60m";
     [JsonPropertyName("source")] public string Source { get; set; } = "unavailable";
     [JsonPropertyName("source_client")] public string? SourceClient { get; set; }
+    [JsonPropertyName("quality_status")] public string QualityStatus { get; set; } = "ok";
     [JsonPropertyName("fetched_at")] public long FetchedAt { get; set; }
     [JsonPropertyName("msg")] public string? Msg { get; set; }
     [JsonPropertyName("bars")] public List<OhlcvBarDto> Bars { get; set; } = new();
     [JsonPropertyName("structures")] public List<StructureLineDto> Structures { get; set; } = new();
     [JsonPropertyName("obs")] public List<ZoneBoxDto> Obs { get; set; } = new();
     [JsonPropertyName("fvgs")] public List<ZoneBoxDto> Fvgs { get; set; } = new();
+    [JsonPropertyName("liquidity_pools")] public List<LiquidityPoolDto> LiquidityPools { get; set; } = new();
     [JsonPropertyName("atr")] public List<AtrPointDto> Atr { get; set; } = new();
 }

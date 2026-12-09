@@ -31,16 +31,17 @@ public sealed class PoolUpdateOrchestrator
     private readonly StockPickRepository _picks;
     private readonly PoolChangeLogRepository _pcl;
     private readonly SectorRepository _sectors;
+    private readonly AnnouncementRiskService _annRisk;
     private readonly ILogger<PoolUpdateOrchestrator> _log;
 
     public PoolUpdateOrchestrator(DeepSeekService ds, PoolValidationService val, ConfigService config,
         ReadRepository read, SettingsRepository settings, CommandRepository commands,
         SymbolResolver resolver, StockPickRepository picks, PoolChangeLogRepository pcl,
-        SectorRepository sectors, ILogger<PoolUpdateOrchestrator> log)
+        SectorRepository sectors, ILogger<PoolUpdateOrchestrator> log, AnnouncementRiskService? annRisk = null)
     {
         _ds = ds; _val = val; _config = config; _read = read;
         _settings = settings; _commands = commands; _resolver = resolver; _picks = picks;
-        _pcl = pcl; _sectors = sectors; _log = log;
+        _pcl = pcl; _sectors = sectors; _log = log; _annRisk = annRisk ?? new AnnouncementRiskService();
     }
 
     /// <summary>新入池条目：从全局默认 strategy_params 继承风控参数 + 解析中文名。
@@ -346,12 +347,25 @@ public sealed class PoolUpdateOrchestrator
             if (results.TryGetValue(n, out var f) && RemoveReason(f, rules) == null)
             { var ne = await NewEntryAsync(n, "holding", today); final.Add(ne); have.Add(n); Change(n, "add", "持仓纳入（未触发出池规则）", ne.Name ?? ""); }
         }
-        foreach (var c in candidates)                                 // 新候选：满足所有启用的入池规则才入
+        bool annVetoEnabled = !string.Equals((await _settings.GetAsync("pool_veto_high_risk") ?? "true").Trim(), "false", StringComparison.OrdinalIgnoreCase);
+        foreach (var c in candidates)                                 // 新候选：满足所有启用的入池规则 + 公告硬排雷才入
         {
             var n = Norm(c);
             if (have.Contains(n)) continue;
             if (results.TryGetValue(n, out var f) && AdmitOk(f, rules))
             {
+                if (annVetoEnabled)
+                {
+                    _entryNames.TryGetValue(n, out var candName);
+                    var risk = await _annRisk.AssessSymbolAsync(n, candName, lookbackDays: 30, ct);
+                    if (risk.VetoRecommended)
+                    {
+                        var rFlags = string.Join(",", risk.Flags);
+                        Change(n, "veto", $"公告红线硬排雷({rFlags})", candName ?? "");
+                        Step($"公告硬排雷拦截 {n} {candName ?? ""}（{rFlags}）");
+                        continue;
+                    }
+                }
                 var src = potentialCodes.Contains(n) ? "potential" : "auto";
                 var ne = await NewEntryAsync(n, src, today); final.Add(ne); have.Add(n);
                 Change(n, "add", src == "potential" ? "潜在板块代表股+入池规则通过" : "AI候选+入池规则通过", ne.Name ?? "");
@@ -364,6 +378,26 @@ public sealed class PoolUpdateOrchestrator
             var n = Norm(e.Symbol);
             if (codeSector.TryGetValue(n, out var sec) && !string.IsNullOrWhiteSpace(sec)) e.Sector = sec;
             e.Heat = (!string.IsNullOrWhiteSpace(e.Sector) && sectorHeat.TryGetValue(e.Sector!, out var ht)) ? ht : 0;
+        }
+
+        // 4c) 8 宏观行业桶硬上限防扎堆重排（默认 max_same_bucket=2；0 关闭），将超限同桶标的顺延以便池满优先淘汰。
+        int maxSameBucket = int.TryParse(await _settings.GetAsync("pool_max_same_bucket"), out var msb) ? msb : 2;
+        if (maxSameBucket > 0)
+        {
+            var prioritized = final
+                .OrderByDescending(p => p.Keep || p.Weight >= 9)
+                .ThenByDescending(p => p.Weight)
+                .ThenByDescending(p => p.Heat)
+                .ThenByDescending(p => p.Score)
+                .ToList();
+            var (diversified, divNotes) = AnnouncementRiskService.ApplyBucketHardCap(
+                prioritized,
+                p => p.Sector,
+                p => Norm(p.Symbol),
+                exemptSelector: p => p.Keep || p.Weight >= 9,
+                maxSameBucket: maxSameBucket);
+            final = diversified;
+            foreach (var note in divNotes) Step(note);
         }
 
         // 5) 池满淘汰（deepcode「筛选股票池」技能）

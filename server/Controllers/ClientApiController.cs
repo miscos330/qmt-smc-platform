@@ -82,6 +82,19 @@ public sealed class ClientApiController : ControllerBase
                     dedupKey: $"comp:{ClientId}:{(comp.KillSwitched ? "ks" : "crit")}");
             }
         }
+        if (req.Protections is { } prot)
+        {
+            _compliance.RecordProtectionHeartbeat(ClientId, prot.GlobalLocked, prot.GlobalLockReason,
+                prot.RollingDrawdownPct, prot.BlockedEntries, NowMs());
+            if (prot.GlobalLocked)
+            {
+                _alerts.FireAndForget(
+                    "P1",
+                    $"策略动态熔断保护已触发 · {ClientId}",
+                    $"原因：`{prot.GlobalLockReason}` | 滑窗回撤 `{prot.RollingDrawdownPct:P2}` | 近期止损 `{prot.RecentSlCount}` 次 | 已拦截开仓 `{prot.BlockedEntries}` 次（止损平仓仍正常放行）",
+                    dedupKey: $"prot:{ClientId}:{prot.GlobalLockReason}:{prot.GlobalLockUntil}");
+            }
+        }
         _broadcaster.PublishAdmin("heartbeat", ClientId, throttleMs: 1000);
         return Ok(ApiEnvelope<HeartbeatResponse>.Success(resp));
     }

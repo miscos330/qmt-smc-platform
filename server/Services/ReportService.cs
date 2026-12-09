@@ -17,6 +17,7 @@ public sealed class ReportOrderRow
     public decimal Fee { get; set; }
     public long? OrderTime { get; set; }
     public long? FillTime { get; set; }
+    public string? Note { get; set; }
 }
 
 /// <summary>按日聚合的净值（每客户端取当日最后一条，再按日汇总）。</summary>
@@ -53,6 +54,8 @@ public sealed class ReportSummaryDto
     [JsonPropertyName("round_trips")] public int RoundTrips { get; set; }
     [JsonPropertyName("trade_count")] public int TradeCount { get; set; }
     [JsonPropertyName("total_fee")] public decimal TotalFee { get; set; }
+    [JsonPropertyName("cash_mgmt_count")] public int CashMgmtCount { get; set; }
+    [JsonPropertyName("cash_mgmt_fee")] public decimal CashMgmtFee { get; set; }
 }
 
 public sealed class SymbolPnlDto
@@ -96,11 +99,12 @@ public static class ReportService
 
     private sealed class Lot { public int Vol; public decimal Price; public decimal FeePerShare; }
 
-    /// <summary>FIFO 配对每只股票的买/卖成回合（已实现盈亏）。按 client+symbol 分组避免跨客户混算。</summary>
+    /// <summary>FIFO 配对每只股票的买/卖成回合（已实现盈亏）。自动过滤国债逆回购（204001/131810/XBY_REPO），防止污染股票策略绩效。</summary>
     public static List<RoundTrip> MatchFifo(IEnumerable<ReportOrderRow> orders)
     {
         var result = new List<RoundTrip>();
-        foreach (var g in orders.GroupBy(o => (o.ClientId, o.Symbol)))
+        var equityOrders = orders.Where(o => !OrderReconciler.IsCashManagementOrder(o.Symbol, o.Note));
+        foreach (var g in equityOrders.GroupBy(o => (o.ClientId, o.Symbol)))
         {
             var ordered = g.OrderBy(o => o.OrderTime ?? o.FillTime ?? 0L)
                            .ThenBy(o => (o.Side ?? "").ToLowerInvariant() == "buy" ? 0 : 1).ToList();
@@ -143,12 +147,16 @@ public static class ReportService
     public static ReportSummaryDto Summary(IReadOnlyList<ReportOrderRow> orders, IReadOnlyList<ReportNavDay> nav,
         IReadOnlyList<ReportPositionRow>? positions = null)
     {
-        var trips = MatchFifo(orders).OrderBy(t => t.CloseTime).ToList();
+        var cashMgmt = orders.Where(o => OrderReconciler.IsCashManagementOrder(o.Symbol, o.Note)).ToList();
+        var equityOrders = orders.Where(o => !OrderReconciler.IsCashManagementOrder(o.Symbol, o.Note)).ToList();
+        var trips = MatchFifo(equityOrders).OrderBy(t => t.CloseTime).ToList();
         var dto = new ReportSummaryDto
         {
             RoundTrips = trips.Count,
-            TradeCount = orders.Count,
-            TotalFee = orders.Sum(o => o.Fee),
+            TradeCount = equityOrders.Count,
+            TotalFee = equityOrders.Sum(o => o.Fee),
+            CashMgmtCount = cashMgmt.Count,
+            CashMgmtFee = cashMgmt.Sum(o => o.Fee),
         };
 
         // 总收益额 = 已实现盈亏(所有平仓回合 FIFO) + 未实现浮盈(当前持仓)。

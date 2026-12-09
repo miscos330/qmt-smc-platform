@@ -15,7 +15,8 @@ public static class SmcStructureAnalyzer
         List<StructureLineDto> Structures,
         List<ZoneBoxDto> Obs,
         List<ZoneBoxDto> Fvgs,
-        List<AtrPointDto> Atr);
+        List<AtrPointDto> Atr,
+        List<LiquidityPoolDto>? LiquidityPools = null);
 
     public static AnalysisResult Analyze(IReadOnlyList<OhlcvBarDto> rawBars, double atrMult = 2.0, int maxZones = 18, int maxLines = 24)
     {
@@ -167,7 +168,119 @@ public static class SmcStructureAnalyzer
             .OrderBy(o => o.StartTs)
             .ToList();
 
-        return new(trimmedLines, trimmedObs, fvgs, atr);
+        var liqPools = DetectLiquidityPools(bars, atr, maxZones);
+
+        return new(trimmedLines, trimmedObs, fvgs, atr, liqPools);
+    }
+
+    private static (double volRatio, double strength) ComputeObVolumeMetrics(List<OhlcvBarDto> bars, int breakIdx, bool bull)
+    {
+        double v0 = bars[breakIdx].Volume;
+        double v1 = breakIdx >= 1 ? bars[breakIdx - 1].Volume : 0.0;
+        double v2 = breakIdx >= 2 ? bars[breakIdx - 2].Volume : 0.0;
+        double obVol = v0 + v1 + v2;
+        if (obVol <= 0) return (0.0, 0.0);
+        int j0 = Math.Max(0, breakIdx - 19);
+        double sum = 0.0;
+        int cnt = 0;
+        for (int k = j0; k <= breakIdx; k++) { sum += bars[k].Volume; cnt++; }
+        double avgV = cnt > 0 ? sum / cnt : 0.0;
+        double ratio = avgV > 0 ? obVol / (3.0 * avgV) : 0.0;
+        double hiV = bull ? (v0 + v1) : v2;
+        double loV = bull ? v2 : (v0 + v1);
+        double mx = Math.Max(hiV, loV);
+        double strength = mx > 0 ? (Math.Min(hiV, loV) / mx) * 100.0 : 0.0;
+        return (Math.Round(ratio, 3), Math.Round(strength, 2));
+    }
+
+    /// <summary>因果版等高/等低流动性池（EQH/EQL）与扫流动性（Sweep）检测。</summary>
+    private static List<LiquidityPoolDto> DetectLiquidityPools(List<OhlcvBarDto> bars, List<AtrPointDto> atr, int maxZones)
+    {
+        int n = bars.Count;
+        const int left = 5;
+        const int right = 1; // 仅使用右 1 根确认，严格因果无未来函数
+        var pools = new List<LiquidityPoolDto>();
+        if (n < left + right + 4) return pools;
+
+        var pivots = new List<(int dir, double lvl, long ts)>();
+        for (int i = left + right; i < n; i++)
+        {
+            int cand = i - right;
+            double ch = bars[cand].High;
+            double cl = bars[cand].Low;
+            bool isPh = ch > bars[i].High;
+            bool isPl = cl < bars[i].Low;
+            for (int k = cand - left; k < cand; k++)
+            {
+                if (bars[k].High >= ch) isPh = false;
+                if (bars[k].Low <= cl) isPl = false;
+            }
+
+            double curAtr = i < atr.Count ? atr[i].Value : 0.0;
+            double tol = Math.Max(curAtr * 0.35, bars[i].Close * 0.0025);
+
+            void TryCluster(int dir, double val, long ts)
+            {
+                bool bullPool = dir == -1;
+                for (int p = pivots.Count - 1; p >= Math.Max(0, pivots.Count - 14); p--)
+                {
+                    if (pivots[p].dir != dir) continue;
+                    if (Math.Abs(pivots[p].lvl - val) <= tol)
+                    {
+                        double avgLvl = (pivots[p].lvl + val) * 0.5;
+                        var existing = pools.FirstOrDefault(x => !x.Swept && x.Bull == bullPool && Math.Abs(x.Level - avgLvl) <= tol);
+                        if (existing != null)
+                        {
+                            existing.Level = Math.Round((existing.Level * existing.Touches + val) / (existing.Touches + 1), 3);
+                            existing.EndTs = ts;
+                            existing.Touches++;
+                        }
+                        else
+                        {
+                            pools.Add(new LiquidityPoolDto
+                            {
+                                Bull = bullPool,
+                                Level = Math.Round(avgLvl, 3),
+                                StartTs = pivots[p].ts,
+                                EndTs = ts,
+                                Touches = 2,
+                                Swept = false
+                            });
+                        }
+                        break;
+                    }
+                }
+                pivots.Add((dir, val, ts));
+            }
+
+            if (isPh) TryCluster(1, ch, bars[cand].Timestamp);
+            if (isPl) TryCluster(-1, cl, bars[cand].Timestamp);
+
+            // Check causal sweep on just-closed bar i
+            foreach (var lp in pools)
+            {
+                if (lp.Swept) continue;
+                if (lp.Bull && bars[i].Low < lp.Level && bars[i].Close > lp.Level)
+                {
+                    lp.Swept = true;
+                    lp.SweepTs = bars[i].Timestamp;
+                    lp.EndTs = bars[i].Timestamp;
+                }
+                else if (!lp.Bull && bars[i].High > lp.Level && bars[i].Close < lp.Level)
+                {
+                    lp.Swept = true;
+                    lp.SweepTs = bars[i].Timestamp;
+                    lp.EndTs = bars[i].Timestamp;
+                }
+            }
+        }
+
+        return pools
+            .OrderByDescending(p => !p.Swept)
+            .ThenByDescending(p => p.EndTs)
+            .Take(maxZones)
+            .OrderBy(p => p.StartTs)
+            .ToList();
     }
 
     private static void DetectScale(
@@ -227,6 +340,7 @@ public static class SmcStructureAnalyzer
                 {
                     // Last bearish candle between pivot high and breakout (or lowest candle in range)
                     int obIdx = FindLastOpposingCandle(bars, Math.Max(0, topIdx), i - 1, wantBearish: true);
+                    var (vr, st) = ComputeObVolumeMetrics(bars, i, bull: true);
                     obs.Add(new ZoneBoxDto
                     {
                         Type = "ob",
@@ -235,7 +349,9 @@ public static class SmcStructureAnalyzer
                         Bottom = Math.Round(bars[obIdx].Low, 3),
                         StartTs = bars[obIdx].Timestamp,
                         EndTs = bars[n - 1].Timestamp,
-                        Active = true
+                        Active = true,
+                        VolumeRatio = vr,
+                        Strength = st
                     });
                 }
             }
@@ -256,6 +372,7 @@ public static class SmcStructureAnalyzer
                 if (obs != null)
                 {
                     int obIdx = FindLastOpposingCandle(bars, Math.Max(0, btmIdx), i - 1, wantBearish: false);
+                    var (vr, st) = ComputeObVolumeMetrics(bars, i, bull: false);
                     obs.Add(new ZoneBoxDto
                     {
                         Type = "ob",
@@ -264,7 +381,9 @@ public static class SmcStructureAnalyzer
                         Bottom = Math.Round(bars[obIdx].Low, 3),
                         StartTs = bars[obIdx].Timestamp,
                         EndTs = bars[n - 1].Timestamp,
-                        Active = true
+                        Active = true,
+                        VolumeRatio = vr,
+                        Strength = st
                     });
                 }
             }

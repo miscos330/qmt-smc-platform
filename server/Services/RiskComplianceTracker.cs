@@ -21,6 +21,10 @@ public sealed class RiskComplianceTracker
         public int BlockedToday { get; init; }
         public double CancelRatio => OrdersToday > 0 ? Math.Round((double)CancelsToday / OrdersToday, 4) : 0.0;
         public bool KillSwitched { get; init; }
+        public bool ProtectionLocked { get; init; }
+        public string ProtectionReason { get; init; } = "";
+        public double RollingDrawdownPct { get; init; }
+        public int ProtectionBlockedEntries { get; init; }
         public string Status { get; init; } = "ok"; // ok | warn | critical
         public long UpdatedAtMs { get; init; }
     }
@@ -33,6 +37,10 @@ public sealed class RiskComplianceTracker
         public int PeakPerSec;
         public int BlockedToday;
         public bool KillSwitched;
+        public bool ProtectionLocked;
+        public string ProtectionReason = "";
+        public double RollingDrawdownPct;
+        public int ProtectionBlockedEntries;
         public long UpdatedAtMs;
         public long LastSecBucket;
         public int CurrentSecCount;
@@ -72,6 +80,23 @@ public sealed class RiskComplianceTracker
             st.PeakPerSec = Math.Max(st.PeakPerSec, Math.Max(0, peakPerSec));
             st.BlockedToday = Math.Max(st.BlockedToday, Math.Max(0, blockedToday));
             st.KillSwitched = killSwitched;
+            st.UpdatedAtMs = nowMs;
+        }
+    }
+
+    public void RecordProtectionHeartbeat(string clientId, bool locked, string? reason,
+        double rollingDrawdownPct, int blockedEntries, long nowMs)
+    {
+        if (string.IsNullOrWhiteSpace(clientId)) return;
+        var day = DayOf(nowMs);
+        var st = _clients.GetOrAdd(clientId, _ => new MutableState { Day = day });
+        lock (st.Gate)
+        {
+            RollDay(st, day);
+            st.ProtectionLocked = locked;
+            st.ProtectionReason = reason ?? "";
+            st.RollingDrawdownPct = Math.Round(rollingDrawdownPct, 4);
+            st.ProtectionBlockedEntries = Math.Max(st.ProtectionBlockedEntries, Math.Max(0, blockedEntries));
             st.UpdatedAtMs = nowMs;
         }
     }
@@ -145,6 +170,10 @@ public sealed class RiskComplianceTracker
                     PeakPerSec = kv.Value.PeakPerSec,
                     BlockedToday = kv.Value.BlockedToday,
                     KillSwitched = kv.Value.KillSwitched || _globalKillSwitched,
+                    ProtectionLocked = kv.Value.ProtectionLocked,
+                    ProtectionReason = kv.Value.ProtectionReason,
+                    RollingDrawdownPct = kv.Value.RollingDrawdownPct,
+                    ProtectionBlockedEntries = kv.Value.ProtectionBlockedEntries,
                     Status = Classify(kv.Value.OrdersToday + kv.Value.CancelsToday, kv.Value.PeakPerSec,
                                       kv.Value.OrdersToday, kv.Value.CancelsToday,
                                       kv.Value.KillSwitched || _globalKillSwitched),
